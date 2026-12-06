@@ -111,7 +111,7 @@ class _AuthScreenState extends State<AuthScreen> {
                     ),
                     const SizedBox(height: 4),
                     const Text(
-                      'Construction Expense & Payment Tracker',
+                      'Procurement & Expense Control System',
                       textAlign: TextAlign.center,
                       style: TextStyle(color: Colors.grey, fontSize: 13),
                     ),
@@ -156,19 +156,22 @@ class _AuthScreenState extends State<AuthScreen> {
                           border: OutlineInputBorder(),
                         ),
                         items: const [
-                       DropdownMenuItem(
-                         value: 'pic',
-                         child: Text('PIC / Project Staff (Request PO & Upload Docs)'),
-                       ),
-                       DropdownMenuItem(
-                         value: 'boss',
-                         child: Text('Boss / Director (Approve PO & Monitor)'),
-                       ),
-                       DropdownMenuItem(
-                         value: 'accountant',
-                         child: Text('Accountant (Control Check, PV & Payment)'),
-                       ),
-                     ],
+                          DropdownMenuItem(
+                            value: 'pic',
+                            child: Text(
+                                'PIC / Project Staff (Request PO & Upload Docs)'),
+                          ),
+                          DropdownMenuItem(
+                            value: 'manager',
+                            child: Text(
+                                'Manager / Approver (Approve PO, PV & Monitor)'),
+                          ),
+                          DropdownMenuItem(
+                            value: 'accountant',
+                            child: Text(
+                                'Accountant (3-Way Match, PV & Payment)'),
+                          ),
+                        ],
                         onChanged: (val) {
                           if (val != null) setState(() => _selectedRole = val);
                         },

@@ -21,10 +21,13 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
   List<RecordMap> _picStaffList = [];
   bool _isLoading = true;
 
-  String get _userRole => widget.currentUserProfile['role'] ?? 'pic';
+  String get _userRole =>
+      (widget.currentUserProfile['role'] ?? 'pic').toString().toLowerCase();
   String get _userId => widget.currentUserProfile['id'] ?? '';
   bool get _canManageProjects =>
-      _userRole == 'accountant' || _userRole == 'boss';
+      _userRole == 'accountant' ||
+      _userRole == 'manager' ||
+      _userRole == 'boss';
 
   @override
   void initState() {
@@ -465,7 +468,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                         child: Text(
                           _canManageProjects
                               ? 'No projects created yet. Click "New Project" to start.'
-                              : 'No projects have been assigned to you yet. Contact Accountant or Boss.',
+                              : 'No projects have been assigned to you yet. Contact Accountant or Manager.',
                           style:
                               const TextStyle(color: Colors.grey, fontSize: 15),
                         ),

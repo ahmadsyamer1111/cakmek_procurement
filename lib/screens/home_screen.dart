@@ -19,26 +19,24 @@ class _HomeScreenState extends State<HomeScreen> {
   String get _role =>
       (widget.currentUserProfile['role'] ?? 'pic').toString().toLowerCase();
 
+  bool get _isManager => _role == 'manager' || _role == 'boss';
+
   Color _getRoleBadgeColor() {
-    switch (_role) {
-      case 'boss':
-        return Colors.purple.shade700;
-      case 'accountant':
-        return Colors.teal.shade700;
-      default:
-        return Colors.blue.shade700;
+    if (_isManager) {
+      return Colors.purple.shade700;
+    } else if (_role == 'accountant') {
+      return Colors.teal.shade700;
     }
+    return Colors.blue.shade700;
   }
 
   String _getRoleDisplayLabel() {
-    switch (_role) {
-      case 'boss':
-        return 'BOSS / APPROVER';
-      case 'accountant':
-        return 'ACCOUNTANT / CONTROL';
-      default:
-        return 'PIC / PROJECT STAFF';
+    if (_isManager) {
+      return 'MANAGER / APPROVER';
+    } else if (_role == 'accountant') {
+      return 'ACCOUNTANT / CONTROL';
     }
+    return 'PIC / PROJECT STAFF';
   }
 
   Future<void> _signOut() async {
@@ -65,9 +63,12 @@ class _HomeScreenState extends State<HomeScreen> {
           children: [
             const Icon(Icons.verified_user_outlined, size: 24),
             const SizedBox(width: 10),
-            const Text(
-              'Procurement & Expense Control',
-              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
+            const Flexible(
+              child: Text(
+                'Procurement & Expense Control',
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
+              ),
             ),
             const SizedBox(width: 14),
             Container(

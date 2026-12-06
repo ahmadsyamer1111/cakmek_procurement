@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -29,14 +31,17 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
   String get _userRole =>
       (widget.currentUserProfile['role'] ?? 'pic').toString().toLowerCase();
   String get _userId => widget.currentUserProfile['id'] ?? '';
+  String get _userName => widget.currentUserProfile['full_name'] ?? 'Staff';
 
   final List<String> _filterOptions = [
     'All',
     'Pending PO Approval',
     'PO Approved',
     'Pending Accountant Verification',
+    'Pending PV Approval',
+    'PV Approved',
     'Needs Clarification',
-    'PV Issued / Paid',
+    'Paid & Completed',
     'PO Rejected',
   ];
 
@@ -111,7 +116,7 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
       'action_type': actionType,
       'description': description,
       'performed_by': _userId,
-      'performed_by_name': widget.currentUserProfile['full_name'] ?? 'Staff',
+      'performed_by_name': _userName,
     });
   }
 
@@ -127,14 +132,18 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
 
   Color _getStatusColor(String status) {
     switch (status) {
+      case 'Paid & Completed':
       case 'PV Issued / Paid':
       case 'Verified':
         return Colors.green.shade700;
       case 'Pending PO Approval':
+      case 'Pending PV Approval':
         return Colors.purple.shade700;
       case 'PO Approved':
+      case 'PV Approved':
         return Colors.indigo.shade700;
       case 'Pending Accountant Verification':
+      case 'Pending 3-Way Match':
       case 'Paid - Pending Verification':
         return Colors.blue.shade700;
       case 'Needs Clarification':
@@ -164,7 +173,7 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
     if (selectableProjects.isEmpty) {
       _showSnack(
         _userRole == 'pic'
-            ? 'No active projects assigned to you. Ask Accountant or Boss to assign a project first.'
+            ? 'No active projects assigned to you. Ask Accountant or Manager to assign a project first.'
             : 'Please create an Active project in the Projects tab first.',
         isError: true,
       );
@@ -202,6 +211,8 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
       'Invoice',
       'Proof of Payment',
     };
+
+    XFile? selectedQuotationFile;
     bool isSaving = false;
 
     showDialog(
@@ -231,7 +242,7 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
                         SizedBox(width: 8),
                         Expanded(
                           child: Text(
-                            'Control Rule: Request will be sent to Boss for PO Approval first. Official PO number is generated only after Boss approves.',
+                            'Control Rule: Request and Quotation will be sent to Manager for PO Approval first. Official PO number is generated only after Manager approves.',
                             style: TextStyle(fontSize: 12),
                           ),
                         ),
@@ -344,16 +355,62 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
                       border: OutlineInputBorder(),
                     ),
                     items: _staffList.map((staff) {
+                      final roleLabel = (staff['role'] as String).toUpperCase() == 'BOSS'
+                          ? 'MANAGER'
+                          : (staff['role'] as String).toUpperCase();
                       return DropdownMenuItem<String>(
                         value: staff['id'],
                         child: Text(
-                          '${staff['full_name']} (${(staff['role'] as String).toUpperCase()})',
+                          '${staff['full_name']} ($roleLabel)',
                         ),
                       );
                     }).toList(),
                     onChanged: _userRole == 'pic'
                         ? null
                         : (val) => setDialogState(() => selectedPicId = val),
+                  ),
+                  const SizedBox(height: 14),
+                  const Text(
+                    'Mandatory Quotation Document *',
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                  ),
+                  const SizedBox(height: 6),
+                  OutlinedButton.icon(
+                    onPressed: isSaving
+                        ? null
+                        : () async {
+                            const typeGroup = XTypeGroup(
+                              label: 'Quotation Documents',
+                              extensions: ['pdf', 'png', 'jpg', 'jpeg'],
+                            );
+                            final file = await openFile(
+                                acceptedTypeGroups: [typeGroup]);
+                            if (file != null) {
+                              setDialogState(
+                                  () => selectedQuotationFile = file);
+                            }
+                          },
+                    icon: Icon(
+                      selectedQuotationFile != null
+                          ? Icons.check_circle
+                          : Icons.upload_file,
+                      color: selectedQuotationFile != null
+                          ? Colors.green.shade700
+                          : const Color(0xFF1E3A8A),
+                    ),
+                    label: Text(
+                      selectedQuotationFile != null
+                          ? 'Attached: ${selectedQuotationFile!.name}'
+                          : 'Upload Quotation (PDF / Image) *',
+                    ),
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size(double.infinity, 44),
+                      side: BorderSide(
+                        color: selectedQuotationFile != null
+                            ? Colors.green.shade600
+                            : Colors.grey.shade400,
+                      ),
+                    ),
                   ),
                   const SizedBox(height: 14),
                   const Text(
@@ -385,7 +442,7 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
                   TextField(
                     controller: remarksCtrl,
                     decoration: const InputDecoration(
-                      labelText: 'Justification / Remarks for Boss',
+                      labelText: 'Justification / Remarks for Manager',
                       border: OutlineInputBorder(),
                     ),
                   ),
@@ -403,7 +460,7 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
                 backgroundColor: const Color(0xFF1E3A8A),
                 foregroundColor: Colors.white,
               ),
-              onPressed: isSaving
+              onPressed: (isSaving || selectedQuotationFile == null)
                   ? null
                   : () async {
                       final supplier = supplierCtrl.text.trim();
@@ -455,16 +512,39 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
                             .select()
                             .single();
 
+                        // Upload mandatory Quotation
+                        final Uint8List fileBytes =
+                            await selectedQuotationFile!.readAsBytes();
+                        final String fileName = selectedQuotationFile!.name;
+                        final storagePath =
+                            '${inserted['id']}/${DateTime.now().millisecondsSinceEpoch}_$fileName';
+
+                        await _supabase.storage
+                            .from('payment-docs')
+                            .uploadBinary(storagePath, fileBytes);
+
+                        final publicUrl = _supabase.storage
+                            .from('payment-docs')
+                            .getPublicUrl(storagePath);
+
+                        await _supabase.from('payment_documents').insert({
+                          'payment_id': inserted['id'],
+                          'doc_type': 'Quotation',
+                          'file_name': fileName,
+                          'file_url': publicUrl,
+                          'uploaded_by': _userId,
+                        });
+
                         await _logAudit(
                           paymentId: inserted['id'],
                           actionType: 'PO_REQUESTED',
                           description:
-                              'Submitted PO request ${inserted['payment_ref']} for project ${selectedProj['project_code']} — $supplier (${_currencyFormat.format(amount)})',
+                              'Submitted PO request ${inserted['payment_ref']} with Quotation ($fileName) for project ${selectedProj['project_code']} — $supplier (${_currencyFormat.format(amount)})',
                         );
 
                         if (ctx.mounted) Navigator.pop(ctx);
                         _showSnack(
-                            'PO Request submitted! Awaiting Boss approval.');
+                            'PO Request & Quotation submitted! Awaiting Manager approval.');
                         _fetchInitialData();
                       } catch (e) {
                         setDialogState(() => isSaving = false);
@@ -494,6 +574,24 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
         payment: payment,
         currentUserProfile: widget.currentUserProfile,
         onUpdated: _fetchInitialData,
+      ),
+    );
+  }
+
+  Widget _badgeTag(String text, MaterialColor color) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      decoration: BoxDecoration(
+        color: color.shade100,
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Text(
+        text,
+        style: TextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.bold,
+          color: color.shade900,
+        ),
       ),
     );
   }
@@ -676,7 +774,7 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
                                               if (item['pv_number'] != null)
                                                 _badgeTag(
                                                   item['pv_number'],
-                                                  Colors.green,
+                                                  Colors.purple,
                                                 ),
                                             ],
                                           ),
@@ -754,25 +852,6 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
                       ),
           ),
         ],
-      ),
-    );
-  }
-
-  Widget _badgeTag(String label, MaterialColor color) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-      decoration: BoxDecoration(
-        color: color.shade50,
-        borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: color.shade300),
-      ),
-      child: Text(
-        label,
-        style: TextStyle(
-          fontSize: 11,
-          fontWeight: FontWeight.bold,
-          color: color.shade800,
-        ),
       ),
     );
   }

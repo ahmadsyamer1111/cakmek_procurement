@@ -1,4 +1,6 @@
 import 'dart:math' as math;
+import 'dart:typed_data';
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -21,25 +23,27 @@ class _DashboardScreenState extends State<DashboardScreen> {
   List<RecordMap> _accessibleProjects = [];
   List<RecordMap> _allPayments = [];
   String? _selectedProjectId;
-  String _quickFilter = 'all'; // 'all', 'urgent', 'pending_po', 'pending_verify'
+  String _quickFilter =
+      'all'; // 'all', 'urgent', 'pending_po', 'pending_pv', 'pending_verify'
   bool _isLoading = true;
 
-  // State Kalendar
+  // Calendar State
   late DateTime _focusedMonth;
   late DateTime _selectedDay;
 
   static const List<Color> _projectPalette = [
-    Color(0xFF1E3A8A), // Biru Gelap
+    Color(0xFF1E3A8A), // Deep Blue
     Color(0xFF0D9488), // Teal
-    Color(0xFFD97706), // Oren Amber
-    Color(0xFF7C3AED), // Ungu
-    Color(0xFF0284C7), // Biru Cerah
+    Color(0xFFD97706), // Amber Orange
+    Color(0xFF7C3AED), // Purple
+    Color(0xFF0284C7), // Sky Blue
     Color(0xFFDB2777), // Magenta
-    Color(0xFF16A34A), // Hijau
+    Color(0xFF16A34A), // Green
   ];
 
   String get _userRole =>
       (widget.currentUserProfile['role'] ?? 'pic').toString().toLowerCase();
+  bool get _isManager => _userRole == 'manager' || _userRole == 'boss';
   String get _userId => (widget.currentUserProfile['id'] ?? '').toString();
   String get _userName => (widget.currentUserProfile['full_name'] ??
           widget.currentUserProfile['name'] ??
@@ -182,8 +186,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final projectsById = _projectsById;
 
     double totalCommitted = 0;
-    double pendingPoAmount = 0;
+    double pendingManagerAmount = 0;
     int pendingPoCount = 0;
+    int pendingPvCount = 0;
     double pendingVerifyAmount = 0;
     int pendingVerifyCount = 0;
     int urgentDeadlineCount = 0;
@@ -200,10 +205,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
       }
       if (status == 'Pending PO Approval') {
         pendingPoCount++;
-        pendingPoAmount += amt;
+        pendingManagerAmount += amt;
+      }
+      if (status == 'Pending PV Approval') {
+        pendingPvCount++;
+        pendingManagerAmount += amt;
       }
       if (status == 'Paid - Pending Verification' ||
-          status == 'Pending Accountant Verification') {
+          status == 'Pending Accountant Verification' ||
+          status == 'Pending 3-Way Match' ||
+          status == 'PV Approved') {
         pendingVerifyCount++;
         pendingVerifyAmount += amt;
       }
@@ -216,7 +227,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       }
     }
 
-    // Senarai tindakan aktif mengikut quick filter
+    // Active watchlist items based on quick filter
     final watchlist = filtered.where((p) {
       if (_isCompletedOrRejected(p)) return false;
       final status = (p['status'] ?? '').toString();
@@ -224,9 +235,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
         return _isOverdue(p) || _isDueSoon(p);
       } else if (_quickFilter == 'pending_po') {
         return status == 'Pending PO Approval';
+      } else if (_quickFilter == 'pending_pv') {
+        return status == 'Pending PV Approval';
       } else if (_quickFilter == 'pending_verify') {
         return status == 'Paid - Pending Verification' ||
-            status == 'Pending Accountant Verification';
+            status == 'Pending Accountant Verification' ||
+            status == 'Pending 3-Way Match' ||
+            status == 'PV Approved';
       }
       return true;
     }).toList();
@@ -240,7 +255,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // 1. HEADER & PENAPIS PROJEK
+          // 1. HEADER & PROJECT FILTER
           Wrap(
             spacing: 16,
             runSpacing: 12,
@@ -255,7 +270,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
                   ),
                   Text(
-                    'Pantau bajet projek, kelulusan PO/PV, dan tarikh akhir bayaran.',
+                    'Monitor project budgets, PO/PV approvals, and payment deadlines.',
                     style: TextStyle(color: Colors.grey.shade600, fontSize: 13),
                   ),
                 ],
@@ -269,7 +284,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       isExpanded: true,
                       value: _selectedProjectId,
                       decoration: const InputDecoration(
-                        labelText: 'Tapis Mengikut Projek',
+                        labelText: 'Filter by Project',
                         prefixIcon: Icon(Icons.folder_special_outlined),
                         border: OutlineInputBorder(),
                         contentPadding:
@@ -278,7 +293,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       items: [
                         const DropdownMenuItem<String?>(
                           value: null,
-                          child: Text('Semua Projek Dibenarkan'),
+                          child: Text('All Authorized Projects'),
                         ),
                         ..._accessibleProjects.map((proj) {
                           final id = proj['id'].toString();
@@ -324,19 +339,20 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ),
           const SizedBox(height: 14),
 
-          // 2. BAR BUTANG SHORTCUT PANTAS IKUT ROLE
+          // 2. ROLE-BASED QUICK SHORTCUTS BAR
           _buildQuickShortcutsBar(
             pendingPoCount: pendingPoCount,
+            pendingPvCount: pendingPvCount,
             pendingVerifyCount: pendingVerifyCount,
             urgentDeadlineCount: urgentDeadlineCount,
           ),
           const SizedBox(height: 16),
 
-          // 3. BANNER AMARAN PINTAR (OVERDUE & HAMPIR DUE)
+          // 3. SMART REMINDER BANNER (OVERDUE & DUE SOON)
           _buildReminderBanner(overdueItems, dueSoonItems, projectsById),
           const SizedBox(height: 18),
 
-          // 4. RODA BAJET & KEMAJUAN PROJEK (BUDGET / PROGRESS WHEELS)
+          // 4. PROJECT BUDGET & PROGRESS WHEELS
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
@@ -347,8 +363,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   const SizedBox(width: 8),
                   Text(
                     _userRole == 'pic'
-                        ? 'Projek Tugasan Saya & Kemajuan (${_accessibleProjects.length})'
-                        : 'Roda Analitik Bajet Setiap Projek (${_accessibleProjects.length})',
+                        ? 'My Assigned Projects & Progress (${_accessibleProjects.length})'
+                        : 'Project Budget Analytics Wheels (${_accessibleProjects.length})',
                     style: const TextStyle(
                         fontSize: 16, fontWeight: FontWeight.bold),
                   ),
@@ -358,7 +374,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 TextButton.icon(
                   onPressed: () => setState(() => _selectedProjectId = null),
                   icon: const Icon(Icons.clear, size: 16),
-                  label: const Text('Tunjuk Semua Projek'),
+                  label: const Text('Show All Projects'),
                 ),
             ],
           ),
@@ -371,7 +387,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 color: Colors.grey.shade100,
                 borderRadius: BorderRadius.circular(12),
               ),
-              child: const Text('Tiada projek aktif direkodkan buat masa ini.'),
+              child: const Text('No active projects recorded at the moment.'),
             )
           else
             SizedBox(
@@ -406,7 +422,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
             ),
           const SizedBox(height: 18),
 
-          // 5. KAD RINGKASAN KPI
+          // 5. KPI SUMMARY CARDS
           LayoutBuilder(
             builder: (context, constraints) {
               final cardWidth = constraints.maxWidth > 900
@@ -421,31 +437,31 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     width: cardWidth,
                     title: 'Total Committed / Spend',
                     value: _currencyFormat.format(totalCommitted),
-                    subtitle: '${filtered.length} rekod aktif',
+                    subtitle: '${filtered.length} active records',
                     icon: Icons.account_balance_wallet,
                     color: const Color(0xFF1E3A8A),
                   ),
                   _buildKpiCard(
                     width: cardWidth,
-                    title: 'Pending Boss PO Approval',
-                    value: '$pendingPoCount Permohonan',
-                    subtitle: _currencyFormat.format(pendingPoAmount),
+                    title: 'Pending Manager Approval',
+                    value: '$pendingPoCount PO • $pendingPvCount PV',
+                    subtitle: _currencyFormat.format(pendingManagerAmount),
                     icon: Icons.approval,
                     color: Colors.purple.shade700,
                   ),
                   _buildKpiCard(
                     width: cardWidth,
-                    title: 'Pending Accountant Check',
-                    value: '$pendingVerifyCount Item',
+                    title: 'Accountant Control Queue',
+                    value: '$pendingVerifyCount Items',
                     subtitle: _currencyFormat.format(pendingVerifyAmount),
                     icon: Icons.fact_check,
                     color: Colors.teal.shade700,
                   ),
                   _buildKpiCard(
                     width: cardWidth,
-                    title: 'Overdue / Due <= 7 Hari',
-                    value: '$urgentDeadlineCount Amaran',
-                    subtitle: 'Perlu tindakan segera',
+                    title: 'Overdue / Due <= 7 Days',
+                    value: '$urgentDeadlineCount Alerts',
+                    subtitle: 'Requires immediate action',
                     icon: Icons.warning_amber_rounded,
                     color: urgentDeadlineCount > 0
                         ? Colors.red.shade700
@@ -457,7 +473,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ),
           const SizedBox(height: 22),
 
-          // 6. KALENDAR JADUAL BAYARAN BERWARNA MENGIKUT PROJEK
+          // 6. COLOR-CODED PROJECT PAYMENT CALENDAR
           _buildProjectCalendar(
             payments: filtered,
             projectsById: projectsById,
@@ -465,7 +481,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ),
           const SizedBox(height: 22),
 
-          // 7. SENARAI TINDAKAN & DEADLINE AKTIF
+          // 7. ACTIVE ACTION & DEADLINE WATCHLIST
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
@@ -476,8 +492,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   const SizedBox(width: 8),
                   Text(
                     selectedProj == null
-                        ? 'Senarai Tindakan & Deadline Aktif (${watchlist.length})'
-                        : 'Tindakan Aktif: ${selectedProj['project_code']} (${watchlist.length})',
+                        ? 'Active Action & Deadline Watchlist (${watchlist.length})'
+                        : 'Active Actions: ${selectedProj['project_code']} (${watchlist.length})',
                     style: const TextStyle(
                         fontSize: 16, fontWeight: FontWeight.bold),
                   ),
@@ -486,7 +502,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
               if (_quickFilter != 'all')
                 TextButton(
                   onPressed: () => setState(() => _quickFilter = 'all'),
-                  child: const Text('Reset Penapis'),
+                  child: const Text('Reset Filter'),
                 ),
             ],
           ),
@@ -502,7 +518,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
               ),
               child: const Center(
                 child: Text(
-                  'Tiada rekod tertunggak atau pending untuk paparan ini.',
+                  'No overdue or pending items for this filter.',
                   style: TextStyle(color: Colors.grey, fontSize: 14),
                 ),
               ),
@@ -527,7 +543,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 Color badgeColor = Colors.indigo.shade600;
                 if (overdue) {
                   badgeColor = Colors.red.shade700;
-                } else if (dueSoon || status == 'Pending PO Approval') {
+                } else if (dueSoon ||
+                    status == 'Pending PO Approval' ||
+                    status == 'Pending PV Approval') {
                   badgeColor = Colors.orange.shade800;
                 }
 
@@ -578,6 +596,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         ),
                         if (item['po_number'] != null)
                           _miniTag(item['po_number'].toString(), Colors.teal),
+                        if (item['pv_number'] != null)
+                          _miniTag(item['pv_number'].toString(), Colors.purple),
                         if ((item['payment_ref'] ?? '').toString().isNotEmpty)
                           _miniTag(item['payment_ref'].toString(), Colors.grey),
                       ],
@@ -628,10 +648,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   // =========================================================================
-  // WIDGET 1: BAR SHORTCUT PANTAS IKUT ROLE
+  // WIDGET 1: QUICK SHORTCUTS BAR BY ROLE
   // =========================================================================
   Widget _buildQuickShortcutsBar({
     required int pendingPoCount,
+    required int pendingPvCount,
     required int pendingVerifyCount,
     required int urgentDeadlineCount,
   }) {
@@ -639,11 +660,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
       spacing: 8,
       runSpacing: 8,
       children: [
-        if (_userRole == 'boss' || _userRole == 'accountant')
+        if (_isManager || _userRole == 'accountant')
           ElevatedButton.icon(
             onPressed: _showQuickCreateProjectDialog,
             icon: const Icon(Icons.add_business, size: 18),
-            label: const Text('+ Projek Baru'),
+            label: const Text('+ New Project'),
             style: ElevatedButton.styleFrom(
               backgroundColor: const Color(0xFF1E3A8A),
               foregroundColor: Colors.white,
@@ -653,13 +674,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ElevatedButton.icon(
             onPressed: _showQuickRequestPoDialog,
             icon: const Icon(Icons.request_quote, size: 18),
-            label: const Text('+ Mohon PO Pantas'),
+            label: const Text('+ Quick PO Request'),
             style: ElevatedButton.styleFrom(
               backgroundColor: const Color(0xFF1E3A8A),
               foregroundColor: Colors.white,
             ),
           ),
-        if (_userRole == 'boss')
+        if (_isManager) ...[
           FilterChip(
             avatar: const Icon(Icons.approval, size: 16),
             label: Text('Pending PO ($pendingPoCount)'),
@@ -667,10 +688,18 @@ class _DashboardScreenState extends State<DashboardScreen> {
             onSelected: (sel) =>
                 setState(() => _quickFilter = sel ? 'pending_po' : 'all'),
           ),
+          FilterChip(
+            avatar: const Icon(Icons.verified_outlined, size: 16),
+            label: Text('Pending PV ($pendingPvCount)'),
+            selected: _quickFilter == 'pending_pv',
+            onSelected: (sel) =>
+                setState(() => _quickFilter = sel ? 'pending_pv' : 'all'),
+          ),
+        ],
         if (_userRole == 'accountant')
           FilterChip(
             avatar: const Icon(Icons.fact_check, size: 16),
-            label: Text('3-Way Match ($pendingVerifyCount)'),
+            label: Text('3-Way Match & Payment ($pendingVerifyCount)'),
             selected: _quickFilter == 'pending_verify',
             onSelected: (sel) =>
                 setState(() => _quickFilter = sel ? 'pending_verify' : 'all'),
@@ -689,7 +718,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   // =========================================================================
-  // WIDGET 2: BANNER AMARAN OVERDUE & HAMPIR DUE
+  // WIDGET 2: OVERDUE & DUE SOON ALERT BANNER
   // =========================================================================
   Widget _buildReminderBanner(
     List<RecordMap> overdueItems,
@@ -710,7 +739,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
             const SizedBox(width: 10),
             const Expanded(
               child: Text(
-                'Semua bayaran terkawal. Tiada rekod overdue atau hampir due dalam 7 hari.',
+                'All payments are on track. No overdue or upcoming due dates within 7 days.',
                 style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
               ),
             ),
@@ -723,7 +752,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       children: [
         if (overdueItems.isNotEmpty)
           _buildAlertBox(
-            title: 'AMARAN OVERDUE (${overdueItems.length} Bayaran Tertunggak)',
+            title: 'OVERDUE ALERT (${overdueItems.length} Overdue Payments)',
             items: overdueItems,
             projectsById: projectsById,
             bgColor: Colors.red.shade50,
@@ -735,7 +764,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
           const SizedBox(height: 8),
         if (dueSoonItems.isNotEmpty)
           _buildAlertBox(
-            title: 'PERINGATAN HAMPIR DUE (${dueSoonItems.length} Dalam 7 Hari)',
+            title: 'DUE SOON REMINDER (${dueSoonItems.length} Within 7 Days)',
             items: dueSoonItems,
             projectsById: projectsById,
             bgColor: Colors.orange.shade50,
@@ -790,13 +819,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
             final proj = projectsById[(p['project_id'] ?? '').toString()];
             final projLabel = proj != null
                 ? '${proj['project_code']} - ${proj['project_name']}'
-                : 'Projek';
+                : 'Project';
             final supplier = (p['supplier_name'] ?? 'Supplier').toString();
             final amt = (p['invoice_amount'] as num?)?.toDouble() ?? 0.0;
             final diff = (_daysFromToday(p) ?? 0).abs();
             final tag = isOverdue
-                ? 'Lewat $diff hari'
-                : (diff == 0 ? 'Due Hari Ini' : 'Tinggal $diff hari');
+                ? '$diff days overdue'
+                : (diff == 0 ? 'Due Today' : '$diff days left');
 
             return InkWell(
               onTap: () => _showPaymentQuickSummary(p, proj),
@@ -841,7 +870,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   // =========================================================================
-  // WIDGET 3: KAD RODA BAJET / KEMAJUAN PROJEK (DONUT WHEEL)
+  // WIDGET 3: PROJECT BUDGET / PROGRESS DONUT WHEEL CARD
   // =========================================================================
   Widget _buildBudgetWheelCard({
     required RecordMap proj,
@@ -851,13 +880,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
     required VoidCallback onTap,
   }) {
     final code = (proj['project_code'] ?? '').toString();
-    final name = (proj['project_name'] ?? 'Tanpa Nama').toString();
+    final name = (proj['project_name'] ?? 'Untitled Project').toString();
     final budget = (proj['budget'] as num?)?.toDouble() ?? 0.0;
 
     final committedSpend = projPayments
         .where((p) => (p['status'] ?? '') != 'PO Rejected')
         .fold<double>(
-            0.0, (sum, p) => sum + ((p['invoice_amount'] as num?)?.toDouble() ?? 0.0));
+            0.0,
+            (sum, p) =>
+                sum + ((p['invoice_amount'] as num?)?.toDouble() ?? 0.0));
 
     final remaining = budget - committedSpend;
     final budgetRatio = budget > 0 ? (committedSpend / budget) : 0.0;
@@ -888,9 +919,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
         width: 285,
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
-          color: isSelected
-              ? projColor.withValues(alpha: 0.06)
-              : Colors.white,
+          color:
+              isSelected ? projColor.withValues(alpha: 0.06) : Colors.white,
           borderRadius: BorderRadius.circular(12),
           border: Border.all(
             color: isSelected ? projColor : Colors.grey.shade300,
@@ -950,22 +980,22 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       ? Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text('Kemajuan Rekod',
+                            Text('Record Progress',
                                 style: TextStyle(
                                     fontSize: 11, color: Colors.grey.shade600)),
                             Text(
-                              '$completedTasks / $totalTasks Selesai',
+                              '$completedTasks / $totalTasks Completed',
                               style: const TextStyle(
                                   fontWeight: FontWeight.bold, fontSize: 14),
                             ),
                             const SizedBox(height: 6),
                             Text(
-                              'Jumlah PO: ${_currencyFormat.format(committedSpend)}',
+                              'Total PO: ${_currencyFormat.format(committedSpend)}',
                               style: TextStyle(
                                   fontSize: 11.5, color: Colors.grey.shade800),
                             ),
                             Text(
-                              'Tamat: ${proj['end_date'] ?? '-'}',
+                              'End Date: ${proj['end_date'] ?? '-'}',
                               style: TextStyle(
                                   fontSize: 11, color: Colors.grey.shade600),
                             ),
@@ -974,20 +1004,20 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       : Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text('Bajet: ${_currencyFormat.format(budget)}',
+                            Text('Budget: ${_currencyFormat.format(budget)}',
                                 style: TextStyle(
                                     fontSize: 11.5,
                                     color: Colors.grey.shade700)),
                             const SizedBox(height: 3),
                             Text(
-                                'Guna: ${_currencyFormat.format(committedSpend)}',
+                                'Used: ${_currencyFormat.format(committedSpend)}',
                                 style: const TextStyle(
                                     fontWeight: FontWeight.w600,
                                     fontSize: 11.5)),
                             const SizedBox(height: 3),
                             Text(
                               remaining >= 0
-                                  ? 'Baki: ${_currencyFormat.format(remaining)}'
+                                  ? 'Balance: ${_currencyFormat.format(remaining)}'
                                   : 'Over: ${_currencyFormat.format(remaining.abs())}',
                               style: TextStyle(
                                 fontWeight: FontWeight.bold,
@@ -1009,7 +1039,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   // =========================================================================
-  // WIDGET 4: KALENDAR PEMBAYARAN BERWARNA MENGIKUT PROJEK
+  // WIDGET 4: COLOR-CODED PROJECT PAYMENT CALENDAR
   // =========================================================================
   Widget _buildProjectCalendar({
     required List<RecordMap> payments,
@@ -1030,8 +1060,18 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final selectedEvents = eventsByDate[_dateKey(_selectedDay)] ?? [];
 
     const monthNames = [
-      'Januari', 'Februari', 'Mac', 'April', 'Mei', 'Jun',
-      'Julai', 'Ogos', 'September', 'Oktober', 'November', 'Disember'
+      'January',
+      'February',
+      'March',
+      'April',
+      'May',
+      'June',
+      'July',
+      'August',
+      'September',
+      'October',
+      'November',
+      'December'
     ];
 
     return Container(
@@ -1056,7 +1096,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       size: 20, color: Color(0xFF1E3A8A)),
                   SizedBox(width: 8),
                   Text(
-                    'Kalendar Tarikh Bayaran Projek',
+                    'Project Payment Due Date Calendar',
                     style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
                   ),
                 ],
@@ -1120,7 +1160,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ],
           const SizedBox(height: 12),
           Row(
-            children: ['Isn', 'Sel', 'Rab', 'Kha', 'Jum', 'Sab', 'Ahd']
+            children: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
                 .map((d) => Expanded(
                       child: Center(
                         child: Text(d,
@@ -1204,12 +1244,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ),
           const Divider(height: 22),
           Text(
-            'Jadual pada ${_selectedDay.day}/${_selectedDay.month}/${_selectedDay.year} (${selectedEvents.length} rekod):',
+            'Schedule on ${DateFormat('dd MMM yyyy').format(_selectedDay)} (${selectedEvents.length} records):',
             style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
           ),
           const SizedBox(height: 6),
           if (selectedEvents.isEmpty)
-            Text('Tiada tarikh akhir bayaran pada hari ini.',
+            Text('No payment due dates scheduled on this day.',
                 style: TextStyle(fontSize: 12, color: Colors.grey.shade600))
           else
             ...selectedEvents.map((p) {
@@ -1217,7 +1257,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
               final proj = projectsById[projId];
               final projName = proj != null
                   ? '${proj['project_code']} - ${proj['project_name']}'
-                  : 'Projek';
+                  : 'Project';
               final projColor =
                   projectColors[projId] ?? const Color(0xFF1E3A8A);
               final supplier = (p['supplier_name'] ?? 'Supplier').toString();
@@ -1251,34 +1291,35 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   // =========================================================================
-  // DIALOG TINDAKAN PANTAS (SHORTCUT MODALS)
+  // QUICK ACTION DIALOGS (SHORTCUT MODALS)
   // =========================================================================
   void _showPaymentQuickSummary(RecordMap item, RecordMap? proj) {
     final amt = (item['invoice_amount'] as num?)?.toDouble() ?? 0.0;
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text(item['supplier_name'] ?? 'Butiran Bayaran'),
+        title: Text(item['supplier_name'] ?? 'Payment Details'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             if (proj != null)
-              Text('Projek: ${proj['project_code']} — ${proj['project_name']}'),
+              Text('Project: ${proj['project_code']} — ${proj['project_name']}'),
             const SizedBox(height: 6),
-            Text('No. Rujukan: ${item['payment_ref'] ?? '-'}'),
-            Text('No. PO: ${item['po_number'] ?? 'Belum dijana'}'),
-            Text('Jumlah: ${_currencyFormat.format(amt)}'),
-            Text('Tarikh Due: ${item['due_date'] ?? '-'}'),
+            Text('Reference No.: ${item['payment_ref'] ?? '-'}'),
+            Text('PO Number: ${item['po_number'] ?? 'Pending Generation'}'),
+            Text('PV Number: ${item['pv_number'] ?? 'Pending Generation'}'),
+            Text('Amount: ${_currencyFormat.format(amt)}'),
+            Text('Due Date: ${item['due_date'] ?? '-'}'),
             Text('PIC: ${item['pic_name'] ?? '-'}'),
             const SizedBox(height: 8),
             Text(
-              'Status Semasa: ${item['status'] ?? '-'}',
+              'Current Status: ${item['status'] ?? '-'}',
               style: const TextStyle(fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 10),
             Text(
-              'Nota: Buka tab PO & Payments untuk muat naik dokumen atau sahkan kelulusan.',
+              'Note: Open the PO & Payments tab to upload supporting documents or verify approvals.',
               style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
             ),
           ],
@@ -1286,7 +1327,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
-            child: const Text('Tutup'),
+            child: const Text('Close'),
           ),
         ],
       ),
@@ -1305,7 +1346,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Daftar Projek Baru Pantas'),
+        title: const Text('Quick Register New Project'),
         content: SizedBox(
           width: 400,
           child: Column(
@@ -1314,31 +1355,32 @@ class _DashboardScreenState extends State<DashboardScreen> {
               TextField(
                 controller: codeCtrl,
                 decoration: const InputDecoration(
-                    labelText: 'Kod Projek (cth: PRJ-2026-01)'),
+                    labelText: 'Project Code (e.g. PRJ-2026-01)'),
               ),
               const SizedBox(height: 10),
               TextField(
                 controller: nameCtrl,
-                decoration: const InputDecoration(labelText: 'Nama Projek'),
+                decoration: const InputDecoration(labelText: 'Project Name'),
               ),
               const SizedBox(height: 10),
               TextField(
                 controller: budgetCtrl,
                 keyboardType: TextInputType.number,
-                decoration: const InputDecoration(labelText: 'Bajet (RM)'),
+                decoration: const InputDecoration(labelText: 'Budget (RM)'),
               ),
               const SizedBox(height: 10),
               TextField(
                 controller: endDateCtrl,
                 decoration: const InputDecoration(
-                    labelText: 'Tarikh Tamat (YYYY-MM-DD)'),
+                    labelText: 'Completion Date (YYYY-MM-DD)'),
               ),
             ],
           ),
         ),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(ctx), child: const Text('Batal')),
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel')),
           ElevatedButton(
             onPressed: () async {
               if (codeCtrl.text.trim().isEmpty || nameCtrl.text.trim().isEmpty) {
@@ -1350,6 +1392,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   'project_name': nameCtrl.text.trim(),
                   'budget': double.tryParse(budgetCtrl.text.trim()) ?? 0,
                   'end_date': endDateCtrl.text.trim(),
+                  'status': 'Active',
                   'assigned_pic_ids': [],
                 });
                 if (ctx.mounted) Navigator.pop(ctx);
@@ -1357,12 +1400,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
               } catch (e) {
                 if (mounted) {
                   ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text('Gagal simpan projek: $e')),
+                    SnackBar(content: Text('Failed to save project: $e')),
                   );
                 }
               }
             },
-            child: const Text('Simpan Projek'),
+            child: const Text('Save Project'),
           ),
         ],
       ),
@@ -1373,95 +1416,259 @@ class _DashboardScreenState extends State<DashboardScreen> {
     if (_accessibleProjects.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-            content: Text('Anda belum ditugaskan ke mana-mana projek.')),
+            content: Text('You have not been assigned to any projects yet.')),
       );
       return;
     }
 
     String selectedProjId = _accessibleProjects.first['id'].toString();
     final supplierCtrl = TextEditingController();
+    final quoteNoCtrl = TextEditingController();
     final amountCtrl = TextEditingController();
     final dueDateCtrl = TextEditingController(
       text: DateFormat('yyyy-MM-dd')
           .format(DateTime.now().add(const Duration(days: 14))),
     );
 
+    XFile? selectedQuotationFile;
+    bool isSubmitting = false;
+
     showDialog(
       context: context,
+      barrierDismissible: false,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) => AlertDialog(
-          title: const Text('Permohonan PO Pantas'),
+          title: const Text('Quick PO Request'),
           content: SizedBox(
-            width: 400,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                DropdownButtonFormField<String>(
-                  value: selectedProjId,
-                  decoration: const InputDecoration(labelText: 'Pilih Projek'),
-                  items: _accessibleProjects.map((p) {
-                    return DropdownMenuItem<String>(
-                      value: p['id'].toString(),
-                      child:
-                          Text('${p['project_code']} - ${p['project_name']}'),
-                    );
-                  }).toList(),
-                  onChanged: (v) {
-                    if (v != null) setDialogState(() => selectedProjId = v);
-                  },
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: supplierCtrl,
-                  decoration: const InputDecoration(labelText: 'Nama Pembekal'),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: amountCtrl,
-                  keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(labelText: 'Jumlah (RM)'),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: dueDateCtrl,
-                  decoration: const InputDecoration(
-                      labelText: 'Tarikh Due Bayaran (YYYY-MM-DD)'),
-                ),
-              ],
+            width: 440,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  DropdownButtonFormField<String>(
+                    value: selectedProjId,
+                    decoration: const InputDecoration(
+                      labelText: 'Select Project *',
+                      border: OutlineInputBorder(),
+                    ),
+                    items: _accessibleProjects.map((p) {
+                      return DropdownMenuItem<String>(
+                        value: p['id'].toString(),
+                        child:
+                            Text('${p['project_code']} - ${p['project_name']}'),
+                      );
+                    }).toList(),
+                    onChanged: (v) {
+                      if (v != null) setDialogState(() => selectedProjId = v);
+                    },
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: supplierCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Supplier Name *',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: quoteNoCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Quotation / Ref No. *',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: amountCtrl,
+                    keyboardType:
+                        const TextInputType.numberWithOptions(decimal: true),
+                    decoration: const InputDecoration(
+                      labelText: 'Requested Amount (RM) *',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: dueDateCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Payment Due Date (YYYY-MM-DD) *',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  const Text(
+                    'Mandatory Quotation Attachment *',
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                  ),
+                  const SizedBox(height: 6),
+                  OutlinedButton.icon(
+                    onPressed: isSubmitting
+                        ? null
+                        : () async {
+                            const typeGroup = XTypeGroup(
+                              label: 'Quotation Documents',
+                              extensions: ['pdf', 'png', 'jpg', 'jpeg'],
+                            );
+                            final file = await openFile(
+                                acceptedTypeGroups: [typeGroup]);
+                            if (file != null) {
+                              setDialogState(
+                                  () => selectedQuotationFile = file);
+                            }
+                          },
+                    icon: Icon(
+                      selectedQuotationFile != null
+                          ? Icons.check_circle
+                          : Icons.upload_file,
+                      color: selectedQuotationFile != null
+                          ? Colors.green.shade700
+                          : const Color(0xFF1E3A8A),
+                    ),
+                    label: Text(
+                      selectedQuotationFile != null
+                          ? 'Attached: ${selectedQuotationFile!.name}'
+                          : 'Upload Quotation (PDF / Image) *',
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size(double.infinity, 44),
+                      side: BorderSide(
+                        color: selectedQuotationFile != null
+                            ? Colors.green.shade600
+                            : Colors.grey.shade400,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
           actions: [
             TextButton(
-                onPressed: () => Navigator.pop(ctx),
-                child: const Text('Batal')),
+                onPressed: isSubmitting ? null : () => Navigator.pop(ctx),
+                child: const Text('Cancel')),
             ElevatedButton(
-              onPressed: () async {
-                if (supplierCtrl.text.trim().isEmpty) return;
-                try {
-                  final ref =
-                      'REQ-${DateTime.now().millisecondsSinceEpoch.toString().substring(7)}';
-                  await _supabase.from('payments').insert({
-                    'project_id': selectedProjId,
-                    'pic_id': _userId,
-                    'pic_name': _userName,
-                    'supplier_name': supplierCtrl.text.trim(),
-                    'payment_ref': ref,
-                    'invoice_amount':
-                        double.tryParse(amountCtrl.text.trim()) ?? 0,
-                    'due_date': dueDateCtrl.text.trim(),
-                    'status': 'Pending PO Approval',
-                  });
-                  if (ctx.mounted) Navigator.pop(ctx);
-                  _loadDashboardData();
-                } catch (e) {
-                  if (mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text('Gagal hantar permohonan: $e')),
-                    );
-                  }
-                }
-              },
-              child: const Text('Hantar ke Boss'),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF1E3A8A),
+                foregroundColor: Colors.white,
+              ),
+              onPressed: (isSubmitting || selectedQuotationFile == null)
+                  ? null
+                  : () async {
+                      final supplier = supplierCtrl.text.trim();
+                      final amount = double.tryParse(amountCtrl.text.trim());
+                      if (supplier.isEmpty || amount == null) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text(
+                                'Please enter Supplier Name and valid Amount.'),
+                            backgroundColor: Colors.red,
+                          ),
+                        );
+                        return;
+                      }
+
+                      setDialogState(() => isSubmitting = true);
+                      try {
+                        final selectedProj = _accessibleProjects.firstWhere(
+                          (p) => p['id'].toString() == selectedProjId,
+                        );
+                        final ref =
+                            'REQ-${DateTime.now().millisecondsSinceEpoch.toString().substring(7)}';
+
+                        final inserted = await _supabase
+                            .from('payments')
+                            .insert({
+                              'project_id': selectedProjId,
+                              'project_ref': selectedProj['project_code'],
+                              'pic_id': _userId,
+                              'pic_name': _userName,
+                              'supplier_name': supplier,
+                              'invoice_number': quoteNoCtrl.text.trim().isEmpty
+                                  ? ref
+                                  : quoteNoCtrl.text.trim(),
+                              'invoice_date': DateFormat('yyyy-MM-dd')
+                                  .format(DateTime.now()),
+                              'payment_ref': ref,
+                              'invoice_amount': amount,
+                              'due_date': dueDateCtrl.text.trim(),
+                              'status': 'Pending PO Approval',
+                              'required_docs': [
+                                'Quotation',
+                                'Delivery Order (DO)',
+                                'Invoice',
+                                'Proof of Payment',
+                              ],
+                              'created_by': _userId,
+                            })
+                            .select()
+                            .single();
+
+                        // Upload mandatory Quotation file
+                        final Uint8List fileBytes =
+                            await selectedQuotationFile!.readAsBytes();
+                        final String fileName = selectedQuotationFile!.name;
+                        final storagePath =
+                            '${inserted['id']}/${DateTime.now().millisecondsSinceEpoch}_$fileName';
+
+                        await _supabase.storage
+                            .from('payment-docs')
+                            .uploadBinary(storagePath, fileBytes);
+
+                        final publicUrl = _supabase.storage
+                            .from('payment-docs')
+                            .getPublicUrl(storagePath);
+
+                        await _supabase.from('payment_documents').insert({
+                          'payment_id': inserted['id'],
+                          'doc_type': 'Quotation',
+                          'file_name': fileName,
+                          'file_url': publicUrl,
+                          'uploaded_by': _userId,
+                        });
+
+                        await _supabase.from('audit_logs').insert({
+                          'payment_id': inserted['id'],
+                          'action_type': 'PO_REQUESTED',
+                          'description':
+                              'PIC ($_userName) submitted quick PO request $ref with Quotation ($fileName) — $supplier (${_currencyFormat.format(amount)})',
+                          'performed_by': _userId,
+                          'performed_by_name': _userName,
+                        });
+
+                        if (ctx.mounted) Navigator.pop(ctx);
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text(
+                                  'PO Request & Quotation submitted to Manager!'),
+                              backgroundColor: Colors.green,
+                            ),
+                          );
+                        }
+                        _loadDashboardData();
+                      } catch (e) {
+                        setDialogState(() => isSubmitting = false);
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text('Failed to submit request: $e'),
+                              backgroundColor: Colors.red,
+                            ),
+                          );
+                        }
+                      }
+                    },
+              child: isSubmitting
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                          strokeWidth: 2, color: Colors.white),
+                    )
+                  : const Text('Submit to Manager'),
             ),
           ],
         ),
