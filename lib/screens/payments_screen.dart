@@ -3,9 +3,8 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../utils/code_generator.dart';
 import 'payment_detail_dialog.dart';
-
-typedef RecordMap = Map<String, dynamic>;
 
 class PaymentsScreen extends StatefulWidget {
   final RecordMap currentUserProfile;
@@ -30,10 +29,11 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
 
   String get _userRole =>
       (widget.currentUserProfile['role'] ?? 'pic').toString().toLowerCase();
-  String get _userId => widget.currentUserProfile['id'] ?? '';
-  String get _userName => widget.currentUserProfile['full_name'] ?? 'Staff';
+  String get _userId => (widget.currentUserProfile['id'] ?? '').toString();
+  String get _userName =>
+      (widget.currentUserProfile['full_name'] ?? 'Staff').toString();
 
-  final List<String> _filterOptions = [
+  final List<String> _filterOptions = const [
     'All',
     'Pending PO Approval',
     'PO Approved',
@@ -57,7 +57,7 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
       final paymentsRes = await _supabase
           .from('payments')
           .select(
-              '*, projects(id, project_code, project_name), payment_documents(id, doc_type, file_name, file_url, uploaded_at)')
+              '*, projects(id, project_code, project_name, budget), payment_documents(id, doc_type, file_name, file_url, uploaded_at)')
           .order('created_at', ascending: false);
 
       final projectsRes = await _supabase
@@ -79,10 +79,11 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
           return assigned.contains(_userId);
         }).toList();
 
-        final allowedProjectIds = allProjects.map((p) => p['id']).toSet();
+        final allowedProjectIds =
+            allProjects.map((p) => p['id'].toString()).toSet();
         allPayments = allPayments.where((pay) {
-          return pay['pic_id'] == _userId ||
-              allowedProjectIds.contains(pay['project_id']);
+          return pay['pic_id']?.toString() == _userId ||
+              allowedProjectIds.contains(pay['project_id']?.toString());
         }).toList();
       }
 
@@ -92,7 +93,8 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
           _projects = allProjects;
           _staffList = List<RecordMap>.from(staffRes);
           if (_projectFilterId != null &&
-              !allProjects.any((p) => p['id'] == _projectFilterId)) {
+              !allProjects
+                  .any((p) => p['id'].toString() == _projectFilterId)) {
             _projectFilterId = null;
           }
           _isLoading = false;
@@ -133,8 +135,6 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
   Color _getStatusColor(String status) {
     switch (status) {
       case 'Paid & Completed':
-      case 'PV Issued / Paid':
-      case 'Verified':
         return Colors.green.shade700;
       case 'Pending PO Approval':
       case 'Pending PV Approval':
@@ -143,8 +143,6 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
       case 'PV Approved':
         return Colors.indigo.shade700;
       case 'Pending Accountant Verification':
-      case 'Pending 3-Way Match':
-      case 'Paid - Pending Verification':
         return Colors.blue.shade700;
       case 'Needs Clarification':
         return Colors.orange.shade800;
@@ -157,48 +155,51 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
 
   List<RecordMap> get _filteredPayments {
     return _payments.where((p) {
-      final matchesProject =
-          _projectFilterId == null || p['project_id'] == _projectFilterId;
-      final status = p['status'] ?? 'Pending PO Approval';
-      final matchesStatus =
-          _statusFilter == 'All' || status == _statusFilter;
+      final matchesProject = _projectFilterId == null ||
+          p['project_id']?.toString() == _projectFilterId;
+      final status = (p['status'] ?? 'Pending PO Approval').toString();
+      final matchesStatus = _statusFilter == 'All' || status == _statusFilter;
       return matchesProject && matchesStatus;
     }).toList();
   }
 
-  void _openCreatePoRequestDialog() {
-    final selectableProjects =
-        _projects.where((p) => p['status'] == 'Active').toList();
+  Future<void> _openCreatePoRequestDialog() async {
+    final selectableProjects = _projects
+        .where((p) => (p['status'] ?? 'Active').toString() == 'Active')
+        .toList();
 
     if (selectableProjects.isEmpty) {
       _showSnack(
         _userRole == 'pic'
-            ? 'No active projects assigned to you. Ask Accountant or Manager to assign a project first.'
+            ? 'No active projects assigned to you. Ask Accountant or Manager to assign an Active project first.'
             : 'Please create an Active project in the Projects tab first.',
         isError: true,
       );
       return;
     }
 
-    final refCtrl = TextEditingController(
-      text:
-          'REQ-${DateTime.now().millisecondsSinceEpoch.toString().substring(7)}',
-    );
+    final defaultRef = await CodeGenerator.nextReqNumber();
+    if (!mounted) return;
+
+    final refCtrl = TextEditingController(text: defaultRef);
     final supplierCtrl = TextEditingController();
     final quoteNoCtrl = TextEditingController();
     final descCtrl = TextEditingController();
     final amountCtrl = TextEditingController();
     final remarksCtrl = TextEditingController();
 
-    String selectedProjectId = selectableProjects.first['id'];
-    DateTime requestDate = DateTime.now();
+    String selectedProjectId = selectableProjects.first['id'].toString();
+    final DateTime requestDate = DateTime.now();
     DateTime dueDate = DateTime.now().add(const Duration(days: 14));
 
-    String? selectedPicId = _staffList.any((s) => s['id'] == _userId)
-        ? _userId
-        : (_staffList.isNotEmpty ? _staffList.first['id'] : null);
+    String? selectedPicId =
+        _staffList.any((s) => s['id'].toString() == _userId)
+            ? _userId
+            : (_staffList.isNotEmpty
+                ? _staffList.first['id'].toString()
+                : null);
 
-    final List<String> allDocOptions = [
+    const allDocOptions = [
       'Quotation',
       'Purchase Requisition (PR)',
       'Purchase Order (PO)',
@@ -220,6 +221,7 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
     XFile? selectedPrFile;
     XFile? selectedPoFile;
     bool isSaving = false;
+    String? dialogError;
 
     showDialog(
       context: context,
@@ -239,6 +241,7 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
             required XFile? file,
             required ValueChanged<XFile> onPicked,
           }) {
+            final isAttached = file != null;
             return Padding(
               padding: const EdgeInsets.only(bottom: 8),
               child: OutlinedButton.icon(
@@ -252,19 +255,22 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
                         final picked =
                             await openFile(acceptedTypeGroups: [typeGroup]);
                         if (picked != null) {
-                          setDialogState(() => onPicked(picked));
+                          setDialogState(() {
+                            onPicked(picked);
+                            dialogError = null;
+                          });
                         }
                       },
                 icon: Icon(
-                  file != null ? Icons.check_circle : Icons.upload_file,
-                  color: file != null
+                  isAttached ? Icons.check_circle : Icons.upload_file,
+                  color: isAttached
                       ? Colors.green.shade700
                       : const Color(0xFF1E3A8A),
                 ),
                 label: Align(
                   alignment: Alignment.centerLeft,
                   child: Text(
-                    file != null
+                    isAttached
                         ? '$label: ${file.name}'
                         : 'Upload $label (PDF / Image) *',
                     overflow: TextOverflow.ellipsis,
@@ -274,7 +280,7 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
                   minimumSize: const Size(double.infinity, 44),
                   alignment: Alignment.centerLeft,
                   side: BorderSide(
-                    color: file != null
+                    color: isAttached
                         ? Colors.green.shade600
                         : Colors.grey.shade400,
                   ),
@@ -292,6 +298,22 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    if (dialogError != null)
+                      Container(
+                        width: double.infinity,
+                        margin: const EdgeInsets.only(bottom: 12),
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: Colors.red.shade50,
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: Colors.red.shade300),
+                        ),
+                        child: Text(
+                          dialogError!,
+                          style: TextStyle(
+                              color: Colors.red.shade900, fontSize: 12),
+                        ),
+                      ),
                     Container(
                       padding: const EdgeInsets.all(10),
                       decoration: BoxDecoration(
@@ -315,16 +337,17 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
                     ),
                     const SizedBox(height: 12),
                     DropdownButtonFormField<String>(
-                      value: selectedProjectId,
+                      key: ValueKey(selectedProjectId),
+                      initialValue: selectedProjectId,
                       decoration: const InputDecoration(
                         labelText: 'Select Authorized Project *',
                         border: OutlineInputBorder(),
                       ),
                       items: selectableProjects.map((proj) {
                         return DropdownMenuItem<String>(
-                          value: proj['id'],
+                          value: proj['id'].toString(),
                           child: Text(
-                            '${proj["project_code"]} - ${proj["project_name"]}',
+                            '${proj['project_code']} - ${proj['project_name']}',
                             overflow: TextOverflow.ellipsis,
                           ),
                         );
@@ -341,8 +364,9 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
                         Expanded(
                           child: TextField(
                             controller: refCtrl,
+                            readOnly: true,
                             decoration: const InputDecoration(
-                              labelText: 'Request Ref *',
+                              labelText: 'Request Ref (Auto)',
                               border: OutlineInputBorder(),
                             ),
                           ),
@@ -413,21 +437,20 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
                     ),
                     const SizedBox(height: 12),
                     DropdownButtonFormField<String>(
-                      value: selectedPicId,
+                      key: ValueKey(selectedPicId),
+                      initialValue: selectedPicId,
                       decoration: const InputDecoration(
                         labelText: 'Requesting PIC',
                         border: OutlineInputBorder(),
                       ),
                       items: _staffList.map((staff) {
+                        final roleUpper =
+                            (staff['role'] ?? 'pic').toString().toUpperCase();
                         final roleLabel =
-                            (staff['role'] as String).toUpperCase() == 'BOSS'
-                                ? 'MANAGER'
-                                : (staff['role'] as String).toUpperCase();
+                            roleUpper == 'BOSS' ? 'MANAGER' : roleUpper;
                         return DropdownMenuItem<String>(
-                          value: staff['id'],
-                          child: Text(
-                            '${staff["full_name"]} ($roleLabel)',
-                          ),
+                          value: staff['id'].toString(),
+                          child: Text('${staff['full_name']} ($roleLabel)'),
                         );
                       }).toList(),
                       onChanged: _userRole == 'pic'
@@ -540,29 +563,32 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
 
                         if (supplier.isEmpty ||
                             quoteNo.isEmpty ||
-                            amount == null) {
-                          _showSnack(
-                            'Please fill in Supplier, Quotation/Ref No., and valid Amount.',
-                            isError: true,
-                          );
+                            amount == null ||
+                            amount <= 0) {
+                          setDialogState(() => dialogError =
+                              'Please fill in Supplier, Quotation/Ref No., and a valid Amount (> 0).');
                           return;
                         }
 
-                        setDialogState(() => isSaving = true);
+                        setDialogState(() {
+                          isSaving = true;
+                          dialogError = null;
+                        });
 
                         try {
                           final selectedProj = selectableProjects.firstWhere(
-                            (p) => p['id'] == selectedProjectId,
+                            (p) => p['id'].toString() == selectedProjectId,
                           );
                           final selectedStaff = _staffList.firstWhere(
-                            (s) => s['id'] == selectedPicId,
-                            orElse: () => {'full_name': 'Staff'},
+                            (s) => s['id'].toString() == selectedPicId,
+                            orElse: () => {'full_name': _userName},
                           );
+                          final freshRef = await CodeGenerator.nextReqNumber();
 
                           final inserted = await _supabase
                               .from('payments')
                               .insert({
-                                'payment_ref': refCtrl.text.trim(),
+                                'payment_ref': freshRef,
                                 'project_id': selectedProjectId,
                                 'project_ref': selectedProj['project_code'],
                                 'supplier_name': supplier,
@@ -583,7 +609,7 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
                               .select()
                               .single();
 
-                          final mandatoryUploads = [
+                          final List<RecordMap> mandatoryUploads = [
                             {
                               'doc_type': 'Quotation',
                               'file': selectedQuotationFile!,
@@ -599,27 +625,27 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
                           ];
 
                           final String recId = inserted['id'].toString();
-                          final String payRef =
-                              inserted['payment_ref'].toString();
-                          final String projCode =
-                              selectedProj['project_code'].toString();
-
                           for (final item in mandatoryUploads) {
                             final XFile docFile = item['file'] as XFile;
                             final String docType = item['doc_type'] as String;
                             final Uint8List fileBytes =
                                 await docFile.readAsBytes();
-                            final String fileName = docFile.name;
+                            final String safeName =
+                                CodeGenerator.sanitizeFileName(docFile.name);
                             final String safePrefix =
                                 docType.split(' ').first;
                             final int ts =
                                 DateTime.now().millisecondsSinceEpoch;
                             final String storagePath =
-                                '$recId/${ts}_${safePrefix}_$fileName';
+                                '$recId/${ts}_${safePrefix}_$safeName';
 
                             await _supabase.storage
                                 .from('payment-docs')
-                                .uploadBinary(storagePath, fileBytes);
+                                .uploadBinary(
+                                  storagePath,
+                                  fileBytes,
+                                  fileOptions: const FileOptions(upsert: true),
+                                );
 
                             final publicUrl = _supabase.storage
                                 .from('payment-docs')
@@ -628,7 +654,7 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
                             await _supabase.from('payment_documents').insert({
                               'payment_id': recId,
                               'doc_type': docType,
-                              'file_name': fileName,
+                              'file_name': docFile.name,
                               'file_url': publicUrl,
                               'uploaded_by': _userId,
                             });
@@ -638,17 +664,18 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
                             paymentId: recId,
                             actionType: 'PO_REQUESTED',
                             description:
-                                'Submitted PO request $payRef with 3 mandatory docs (Quotation, PR, PO) for project $projCode — $supplier (${_currencyFormat.format(amount)})',
+                                'Submitted PO request $freshRef with 3 mandatory docs (Quotation, PR, PO) for project ${selectedProj['project_code']} — $supplier (${_currencyFormat.format(amount)})',
                           );
 
                           if (ctx.mounted) Navigator.pop(ctx);
                           _showSnack(
-                              'Request & all 3 documents (Quotation, PR, PO) submitted to Manager!');
+                              'Request $freshRef & all 3 documents submitted to Manager!');
                           _fetchInitialData();
                         } catch (e) {
-                          setDialogState(() => isSaving = false);
-                          _showSnack('Failed to submit request: $e',
-                              isError: true);
+                          setDialogState(() {
+                            isSaving = false;
+                            dialogError = 'Failed to submit request: $e';
+                          });
                         }
                       },
                 child: isSaving
@@ -730,7 +757,8 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
                   SizedBox(
                     width: 280,
                     child: DropdownButtonFormField<String?>(
-                      value: _projectFilterId,
+                      key: ValueKey(_projectFilterId),
+                      initialValue: _projectFilterId,
                       decoration: const InputDecoration(
                         labelText: 'Filter by Project',
                         border: OutlineInputBorder(),
@@ -744,9 +772,9 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
                         ),
                         ..._projects.map((proj) {
                           return DropdownMenuItem<String?>(
-                            value: proj['id'] as String,
+                            value: proj['id'].toString(),
                             child: Text(
-                              '${proj["project_code"]} - ${proj["project_name"]}',
+                              '${proj['project_code']} - ${proj['project_name']}',
                               overflow: TextOverflow.ellipsis,
                             ),
                           );
@@ -802,7 +830,8 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
                         itemBuilder: (context, index) {
                           final item = RecordMap.from(filtered[index]);
                           final status =
-                              item['status'] ?? 'Pending PO Approval';
+                              (item['status'] ?? 'Pending PO Approval')
+                                  .toString();
                           final statusColor = _getStatusColor(status);
                           final amount =
                               (item['invoice_amount'] as num?)?.toDouble() ??
@@ -812,8 +841,11 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
                           final reqDocs =
                               List<String>.from(item['required_docs'] ?? []);
                           final projectCode = item['projects'] != null
-                              ? item['projects']['project_code']
-                              : (item['project_ref'] ?? 'No Project');
+                              ? (item['projects']['project_code'] ??
+                                      'No Project')
+                                  .toString()
+                              : (item['project_ref'] ?? 'No Project')
+                                  .toString();
 
                           return Card(
                             elevation: 1.5,
@@ -860,8 +892,9 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
                                                 ),
                                               ),
                                               Text(
-                                                item['supplier_name'] ??
-                                                    'Unknown Supplier',
+                                                (item['supplier_name'] ??
+                                                        'Unknown Supplier')
+                                                    .toString(),
                                                 style: const TextStyle(
                                                   fontWeight: FontWeight.bold,
                                                   fontSize: 16,
@@ -869,12 +902,12 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
                                               ),
                                               if (item['po_number'] != null)
                                                 _badgeTag(
-                                                  item['po_number'],
+                                                  item['po_number'].toString(),
                                                   Colors.indigo,
                                                 ),
                                               if (item['pv_number'] != null)
                                                 _badgeTag(
-                                                  item['pv_number'],
+                                                  item['pv_number'].toString(),
                                                   Colors.purple,
                                                 ),
                                             ],
@@ -885,12 +918,13 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
                                             runSpacing: 4,
                                             children: [
                                               Text(
-                                                  'Ref: ${item["payment_ref"]}'),
+                                                  'Ref: ${item['payment_ref'] ?? '-'}'),
                                               Text(
-                                                  'Quote/Inv: ${item["invoice_number"]}'),
-                                              Text('Due: ${item["due_date"]}'),
+                                                  'Quote/Inv: ${item['invoice_number'] ?? '-'}'),
                                               Text(
-                                                  'PIC: ${item["pic_name"] ?? "-"}'),
+                                                  'Due: ${item['due_date'] ?? '-'}'),
+                                              Text(
+                                                  'PIC: ${item['pic_name'] ?? '-'}'),
                                               Text(
                                                 'Docs: ${docs.length}/${reqDocs.length}',
                                                 style: TextStyle(

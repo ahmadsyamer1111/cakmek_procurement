@@ -1,10 +1,10 @@
+import 'dart:typed_data';
 import 'package:file_selector/file_selector.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
-
-typedef RecordMap = Map<String, dynamic>;
+import '../utils/code_generator.dart';
 
 class PaymentDetailDialog extends StatefulWidget {
   final RecordMap payment;
@@ -35,12 +35,18 @@ class _PaymentDetailDialogState extends State<PaymentDetailDialog> {
   bool _isProcessing = false;
   bool _isLoadingLogs = true;
 
+  // Budget Impact State (untuk Manager semasa PO Approval)
+  double _projectBudget = 0.0;
+  double _existingCommitted = 0.0;
+  bool _isLoadingBudget = true;
+  bool _budgetOverrideConfirmed = false;
+
   final _controlRemarksCtrl = TextEditingController();
   bool _matchPo = false;
   bool _matchDo = false;
   bool _matchInvoice = false;
 
-  final List<String> _docTypes = [
+  final List<String> _docTypes = const [
     'Quotation',
     'Purchase Requisition (PR)',
     'Purchase Order (PO)',
@@ -53,8 +59,15 @@ class _PaymentDetailDialogState extends State<PaymentDetailDialog> {
   String get _userRole =>
       (widget.currentUserProfile['role'] ?? 'pic').toString().toLowerCase();
   bool get _isManager => _userRole == 'manager' || _userRole == 'boss';
-  String get _userId => widget.currentUserProfile['id'] ?? '';
-  String get _userName => widget.currentUserProfile['full_name'] ?? 'Staff';
+  String get _userId => (widget.currentUserProfile['id'] ?? '').toString();
+  String get _userName =>
+      (widget.currentUserProfile['full_name'] ?? 'Staff').toString();
+
+  double get _thisPoAmount =>
+      (_payment['invoice_amount'] as num?)?.toDouble() ?? 0.0;
+  double get _projectedTotal => _existingCommitted + _thisPoAmount;
+  bool get _isOverBudget =>
+      _projectBudget > 0 && _projectedTotal > _projectBudget;
 
   @override
   void initState() {
@@ -65,10 +78,11 @@ class _PaymentDetailDialogState extends State<PaymentDetailDialog> {
     _matchDo = _payment['match_do'] == true;
     _matchInvoice = _payment['match_invoice'] == true;
 
-    final status = _payment['status'] ?? 'Pending PO Approval';
-    if (status == 'PO Approved') {
+    final status = (_payment['status'] ?? 'Pending PO Approval').toString();
+    if (status == 'PO Approved' || status == 'Needs Clarification') {
       _selectedDocType = 'Delivery Order (DO)';
-    } else if (status == 'PV Approved') {
+    } else if (status == 'PV Approved' ||
+        status == 'Pending Accountant Verification') {
       _selectedDocType = 'Proof of Payment';
     }
 
@@ -86,7 +100,7 @@ class _PaymentDetailDialogState extends State<PaymentDetailDialog> {
       final freshPayment = await _supabase
           .from('payments')
           .select(
-              '*, projects(id, project_code, project_name), payment_documents(id, doc_type, file_name, file_url, uploaded_at)')
+              '*, projects(id, project_code, project_name, budget), payment_documents(id, doc_type, file_name, file_url, uploaded_at)')
           .eq('id', _payment['id'])
           .single();
 
@@ -96,17 +110,47 @@ class _PaymentDetailDialogState extends State<PaymentDetailDialog> {
           .eq('payment_id', _payment['id'])
           .order('created_at', ascending: false);
 
+      // Kira Impak Bajet Projek (semua PO kecuali PO Rejected & rekod semasa)
+      double budget = 0.0;
+      double existingSpent = 0.0;
+      final projectId = freshPayment['project_id']?.toString();
+      if (freshPayment['projects'] != null) {
+        budget = (freshPayment['projects']['budget'] as num?)?.toDouble() ?? 0.0;
+      }
+      if (projectId != null && projectId.isNotEmpty) {
+        final projPayments = await _supabase
+            .from('payments')
+            .select('id, invoice_amount, status')
+            .eq('project_id', projectId);
+
+        for (final row in projPayments) {
+          final rowId = row['id'].toString();
+          final rowStatus = (row['status'] ?? '').toString();
+          if (rowId == _payment['id'].toString()) continue;
+          if (rowStatus == 'PO Rejected') continue;
+          existingSpent += (row['invoice_amount'] as num?)?.toDouble() ?? 0.0;
+        }
+      }
+
       if (mounted) {
         setState(() {
           _payment = RecordMap.from(freshPayment);
           _documents =
               List<RecordMap>.from(freshPayment['payment_documents'] ?? []);
           _auditLogs = List<RecordMap>.from(logsRes);
+          _projectBudget = budget;
+          _existingCommitted = existingSpent;
           _isLoadingLogs = false;
+          _isLoadingBudget = false;
         });
       }
     } catch (_) {
-      if (mounted) setState(() => _isLoadingLogs = false);
+      if (mounted) {
+        setState(() {
+          _isLoadingLogs = false;
+          _isLoadingBudget = false;
+        });
+      }
     }
   }
 
@@ -130,9 +174,6 @@ class _PaymentDetailDialogState extends State<PaymentDetailDialog> {
     );
   }
 
-  // =========================================================================
-  // DOCUMENT UPLOAD & PREVIEW
-  // =========================================================================
   Future<void> _pickAndUploadDocument() async {
     const typeGroup = XTypeGroup(
       label: 'Documents & Images',
@@ -142,17 +183,19 @@ class _PaymentDetailDialogState extends State<PaymentDetailDialog> {
     if (file == null) return;
 
     final Uint8List fileBytes = await file.readAsBytes();
-    final String fileName = file.name;
+    final String safeName = CodeGenerator.sanitizeFileName(file.name);
 
     setState(() => _isUploading = true);
 
     try {
       final storagePath =
-          '${_payment['id']}/${DateTime.now().millisecondsSinceEpoch}_$fileName';
+          '${_payment['id']}/${DateTime.now().millisecondsSinceEpoch}_$safeName';
 
-      await _supabase.storage
-          .from('payment-docs')
-          .uploadBinary(storagePath, fileBytes);
+      await _supabase.storage.from('payment-docs').uploadBinary(
+            storagePath,
+            fileBytes,
+            fileOptions: const FileOptions(upsert: true),
+          );
 
       final publicUrl =
           _supabase.storage.from('payment-docs').getPublicUrl(storagePath);
@@ -160,14 +203,14 @@ class _PaymentDetailDialogState extends State<PaymentDetailDialog> {
       await _supabase.from('payment_documents').insert({
         'payment_id': _payment['id'],
         'doc_type': _selectedDocType,
-        'file_name': fileName,
+        'file_name': file.name,
         'file_url': publicUrl,
         'uploaded_by': _userId,
       });
 
       await _logAudit(
         'DOC_UPLOADED',
-        'Uploaded $_selectedDocType ($fileName)',
+        'Uploaded $_selectedDocType (${file.name})',
       );
 
       _showSnack('$_selectedDocType uploaded successfully!');
@@ -180,12 +223,314 @@ class _PaymentDetailDialogState extends State<PaymentDetailDialog> {
     }
   }
 
+  // 1. MANAGER: Luluskan PO (dengan kawalan Over-Budget Override)
+  Future<void> _managerApprovePo() async {
+    final remarks = _controlRemarksCtrl.text.trim();
+
+    if (_isOverBudget) {
+      if (!_budgetOverrideConfirmed) {
+        _showSnack(
+          'Control Block: Tick the Over-Budget Override confirmation checkbox first.',
+          isError: true,
+        );
+        return;
+      }
+      if (remarks.isEmpty) {
+        _showSnack(
+          'Control Block: Mandatory justification remarks required for Over-Budget approval.',
+          isError: true,
+        );
+        return;
+      }
+    }
+
+    setState(() => _isProcessing = true);
+    try {
+      final poNumber = await CodeGenerator.nextPoNumber();
+
+      await _supabase.from('payments').update({
+        'status': 'PO Approved',
+        'po_number': poNumber,
+        'approved_by_boss_id': _userId,
+        'approved_by_boss_name': _userName,
+        'boss_approved_at': DateTime.now().toIso8601String(),
+        if (remarks.isNotEmpty) 'boss_remarks': remarks,
+      }).eq('id', _payment['id']);
+
+      final overAmount = _projectedTotal - _projectBudget;
+      await _logAudit(
+        _isOverBudget ? 'PO_APPROVED_OVER_BUDGET' : 'PO_APPROVED',
+        _isOverBudget
+            ? 'Manager ($_userName) approved OVER-BUDGET PO $poNumber (+${_currencyFormat.format(overAmount)} over budget) — Override Justification: $remarks'
+            : 'Manager ($_userName) approved PO and generated $poNumber${remarks.isNotEmpty ? " — Remarks: $remarks" : ""}',
+      );
+
+      _controlRemarksCtrl.clear();
+      _showSnack('PO Approved! Official PO Number: $poNumber');
+      await _fetchDetailsAndLogs();
+      widget.onUpdated();
+    } catch (e) {
+      _showSnack('Failed to approve PO: $e', isError: true);
+    } finally {
+      if (mounted) setState(() => _isProcessing = false);
+    }
+  }
+
+  // 2. MANAGER: Tolak PO
+  Future<void> _managerRejectPo() async {
+    final remarks = _controlRemarksCtrl.text.trim();
+    if (remarks.isEmpty) {
+      _showSnack('Please enter rejection reason in remarks first.',
+          isError: true);
+      return;
+    }
+
+    setState(() => _isProcessing = true);
+    try {
+      await _supabase.from('payments').update({
+        'status': 'PO Rejected',
+        'boss_remarks': remarks,
+      }).eq('id', _payment['id']);
+
+      await _logAudit(
+        'PO_REJECTED',
+        'Manager ($_userName) rejected PO request — Reason: $remarks',
+      );
+
+      _controlRemarksCtrl.clear();
+      _showSnack('PO Request has been rejected.');
+      await _fetchDetailsAndLogs();
+      widget.onUpdated();
+    } catch (e) {
+      _showSnack('Error rejecting PO: $e', isError: true);
+    } finally {
+      if (mounted) setState(() => _isProcessing = false);
+    }
+  }
+
+  // 3. PIC: Hantar DO & Invoice ke Accountant
+  Future<void> _picSubmitForAccountantVerification() async {
+    final uploadedTypes =
+        _documents.map((d) => d['doc_type'].toString()).toSet();
+
+    if (!uploadedTypes.contains('Delivery Order (DO)') ||
+        !uploadedTypes.contains('Invoice')) {
+      _showSnack(
+        'Control Block: You must upload BOTH "Delivery Order (DO)" and "Invoice" before submitting to Accountant.',
+        isError: true,
+      );
+      return;
+    }
+
+    setState(() => _isProcessing = true);
+    try {
+      await _supabase.from('payments').update({
+        'status': 'Pending Accountant Verification',
+      }).eq('id', _payment['id']);
+
+      await _logAudit(
+        'SUBMITTED_FOR_VERIFICATION',
+        'PIC ($_userName) uploaded DO & Invoice and submitted for Accountant 3-Way Match.',
+      );
+
+      _showSnack('Submitted to Accountant for 3-Way Match & PV Preparation!');
+      await _fetchDetailsAndLogs();
+      widget.onUpdated();
+    } catch (e) {
+      _showSnack('Submission error: $e', isError: true);
+    } finally {
+      if (mounted) setState(() => _isProcessing = false);
+    }
+  }
+
+  // 4. ACCOUNTANT: Pulangkan ke PIC jika perlu penjelasan
+  Future<void> _accountantFlagClarification() async {
+    final remarks = _controlRemarksCtrl.text.trim();
+    if (remarks.isEmpty) {
+      _showSnack('Please state what needs clarification in the remarks box.',
+          isError: true);
+      return;
+    }
+
+    setState(() => _isProcessing = true);
+    try {
+      await _supabase.from('payments').update({
+        'status': 'Needs Clarification',
+        'remarks': remarks,
+      }).eq('id', _payment['id']);
+
+      await _logAudit(
+        'NEEDS_CLARIFICATION',
+        'Accountant ($_userName) flagged for clarification: $remarks',
+      );
+
+      _controlRemarksCtrl.clear();
+      _showSnack('Flagged as Needs Clarification and returned to PIC.');
+      await _fetchDetailsAndLogs();
+      widget.onUpdated();
+    } catch (e) {
+      _showSnack('Error updating status: $e', isError: true);
+    } finally {
+      if (mounted) setState(() => _isProcessing = false);
+    }
+  }
+
+  // 5. ACCOUNTANT: Sahkan 3-Way Match & Jana PV untuk Kelulusan Manager
+  Future<void> _accountantIssuePvForManagerApproval() async {
+    if (!_matchPo || !_matchDo || !_matchInvoice) {
+      _showSnack(
+        'Control Block: All 3-Way Matching checkboxes (PO, DO, Invoice) must be verified before submitting PV.',
+        isError: true,
+      );
+      return;
+    }
+
+    setState(() => _isProcessing = true);
+    try {
+      final pvNumber = (_payment['pv_number'] != null &&
+              _payment['pv_number'].toString().trim().isNotEmpty)
+          ? _payment['pv_number'].toString()
+          : await CodeGenerator.nextPvNumber();
+
+      final remarks = _controlRemarksCtrl.text.trim();
+
+      await _supabase.from('payments').update({
+        'status': 'Pending PV Approval',
+        'pv_number': pvNumber,
+        'match_po': true,
+        'match_do': true,
+        'match_invoice': true,
+        'verified_by_accountant_id': _userId,
+        'verified_by_accountant_name': _userName,
+        'accountant_verified_at': DateTime.now().toIso8601String(),
+        if (remarks.isNotEmpty) 'remarks': remarks,
+      }).eq('id', _payment['id']);
+
+      await _logAudit(
+        'PV_SUBMITTED_FOR_APPROVAL',
+        'Accountant ($_userName) verified 3-Way Match, generated $pvNumber, and routed to Manager for PV Approval.',
+      );
+
+      _controlRemarksCtrl.clear();
+      _showSnack('$pvNumber generated and sent to Manager for approval!');
+      await _fetchDetailsAndLogs();
+      widget.onUpdated();
+    } catch (e) {
+      _showSnack('Error submitting PV: $e', isError: true);
+    } finally {
+      if (mounted) setState(() => _isProcessing = false);
+    }
+  }
+
+  // 6. MANAGER: Luluskan PV
+  Future<void> _managerApprovePv() async {
+    setState(() => _isProcessing = true);
+    try {
+      final remarks = _controlRemarksCtrl.text.trim();
+
+      await _supabase.from('payments').update({
+        'status': 'PV Approved',
+        'pv_approved_by_id': _userId,
+        'pv_approved_by_name': _userName,
+        'pv_approved_at': DateTime.now().toIso8601String(),
+        if (remarks.isNotEmpty) 'boss_remarks': remarks,
+      }).eq('id', _payment['id']);
+
+      await _logAudit(
+        'PV_APPROVED',
+        'Manager ($_userName) approved Payment Voucher ${_payment['pv_number'] ?? ''}${remarks.isNotEmpty ? " — Remarks: $remarks" : ""}',
+      );
+
+      _controlRemarksCtrl.clear();
+      _showSnack(
+          'PV Approved! Accountant may now upload Proof of Payment and complete.');
+      await _fetchDetailsAndLogs();
+      widget.onUpdated();
+    } catch (e) {
+      _showSnack('Failed to approve PV: $e', isError: true);
+    } finally {
+      if (mounted) setState(() => _isProcessing = false);
+    }
+  }
+
+  // 7. MANAGER: Pulangkan PV ke Accountant
+  Future<void> _managerReturnPv() async {
+    final remarks = _controlRemarksCtrl.text.trim();
+    if (remarks.isEmpty) {
+      _showSnack('Please enter reason for returning PV in remarks first.',
+          isError: true);
+      return;
+    }
+
+    setState(() => _isProcessing = true);
+    try {
+      await _supabase.from('payments').update({
+        'status': 'Pending Accountant Verification',
+        'boss_remarks': remarks,
+      }).eq('id', _payment['id']);
+
+      await _logAudit(
+        'PV_RETURNED',
+        'Manager ($_userName) returned ${_payment['pv_number'] ?? 'PV'} to Accountant — Reason: $remarks',
+      );
+
+      _controlRemarksCtrl.clear();
+      _showSnack('PV returned to Accountant for review.');
+      await _fetchDetailsAndLogs();
+      widget.onUpdated();
+    } catch (e) {
+      _showSnack('Error returning PV: $e', isError: true);
+    } finally {
+      if (mounted) setState(() => _isProcessing = false);
+    }
+  }
+
+  // 8. ACCOUNTANT: Rekod Bayaran & Kunci Rekod (selepas PV Approved)
+  Future<void> _accountantCompletePayment() async {
+    final uploadedTypes =
+        _documents.map((d) => d['doc_type'].toString()).toSet();
+
+    if (!uploadedTypes.contains('Proof of Payment') &&
+        !uploadedTypes.contains('Official Receipt')) {
+      _showSnack(
+        'Control Block: Upload "Proof of Payment" or "Official Receipt" above before marking as Paid & Completed.',
+        isError: true,
+      );
+      return;
+    }
+
+    setState(() => _isProcessing = true);
+    try {
+      final remarks = _controlRemarksCtrl.text.trim();
+
+      await _supabase.from('payments').update({
+        'status': 'Paid & Completed',
+        if (remarks.isNotEmpty) 'remarks': remarks,
+      }).eq('id', _payment['id']);
+
+      await _logAudit(
+        'PAYMENT_COMPLETED',
+        'Accountant ($_userName) uploaded proof of payment and completed ${_payment['pv_number'] ?? ''}.',
+      );
+
+      _controlRemarksCtrl.clear();
+      _showSnack('Payment Completed & Record Locked!');
+      await _fetchDetailsAndLogs();
+      widget.onUpdated();
+    } catch (e) {
+      _showSnack('Error completing payment: $e', isError: true);
+    } finally {
+      if (mounted) setState(() => _isProcessing = false);
+    }
+  }
+
   void _previewDocument(RecordMap doc) {
-    final url = doc['file_url'] ?? '';
-    final name = doc['file_name'] ?? 'Document';
-    final isImage = name.toLowerCase().endsWith('.png') ||
-        name.toLowerCase().endsWith('.jpg') ||
-        name.toLowerCase().endsWith('.jpeg');
+    final url = (doc['file_url'] ?? '').toString();
+    final name = (doc['file_name'] ?? 'Document').toString();
+    final lower = name.toLowerCase();
+    final isImage = lower.endsWith('.png') ||
+        lower.endsWith('.jpg') ||
+        lower.endsWith('.jpeg');
 
     showDialog(
       context: context,
@@ -241,654 +586,116 @@ class _PaymentDetailDialogState extends State<PaymentDetailDialog> {
     );
   }
 
-  // =========================================================================
-  // OFFICIAL OUTPUT TEMPLATES (PO SLIP & PAYMENT VOUCHER)
-  // =========================================================================
-  void _showOfficialPoSlip() {
-    final amount = (_payment['invoice_amount'] as num?)?.toDouble() ?? 0.0;
-    final projectLabel = _payment['projects'] != null
-        ? '${_payment['projects']['project_code']} - ${_payment['projects']['project_name']}'
-        : (_payment['project_ref'] ?? '-');
+  Widget _buildBudgetImpactCard() {
+    if (_isLoadingBudget) {
+      return const Padding(
+        padding: EdgeInsets.only(bottom: 12),
+        child: LinearProgressIndicator(),
+      );
+    }
 
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        contentPadding: EdgeInsets.zero,
-        content: SizedBox(
-          width: 560,
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    const Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'HAMZA ENGINEERING SDN. BHD.',
-                          style: TextStyle(
-                              fontWeight: FontWeight.bold,
-                              fontSize: 16,
-                              color: Color(0xFF1E3A8A)),
-                        ),
-                        Text('Procurement & Project Control Division',
-                            style: TextStyle(fontSize: 11, color: Colors.grey)),
-                      ],
-                    ),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 12, vertical: 6),
-                      decoration: BoxDecoration(
-                        color: Colors.indigo.shade50,
-                        border: Border.all(color: Colors.indigo),
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                      child: const Text(
-                        'PURCHASE ORDER',
-                        style: TextStyle(
-                            fontWeight: FontWeight.bold,
-                            color: Colors.indigo,
-                            fontSize: 13),
-                      ),
-                    ),
-                  ],
-                ),
-                const Divider(height: 24, thickness: 1.5),
-                _slipRow('Official PO No.:', _payment['po_number'] ?? '-'),
-                _slipRow('Request Ref:', _payment['payment_ref'] ?? '-'),
-                _slipRow('Project:', projectLabel),
-                _slipRow('Supplier:', _payment['supplier_name'] ?? '-'),
-                _slipRow('Quotation Ref:', _payment['invoice_number'] ?? '-'),
-                _slipRow('Requested By (PIC):', _payment['pic_name'] ?? '-'),
-                _slipRow('Payment Due Date:', _payment['due_date'] ?? '-'),
-                if ((_payment['description'] ?? '').toString().isNotEmpty)
-                  _slipRow('Scope of Work:', _payment['description']),
-                const Divider(height: 24),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    const Text('AUTHORIZED PO AMOUNT:',
-                        style: TextStyle(
-                            fontWeight: FontWeight.bold, fontSize: 14)),
-                    Text(
-                      _currencyFormat.format(amount),
-                      style: const TextStyle(
-                          fontWeight: FontWeight.bold,
-                          fontSize: 18,
-                          color: Color(0xFF1E3A8A)),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 20),
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: Colors.green.shade50,
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: Colors.green.shade300),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'DIGITALLY APPROVED BY MANAGER',
-                        style: TextStyle(
-                            fontWeight: FontWeight.bold,
-                            fontSize: 12,
-                            color: Colors.green.shade800),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        'Approver: ${_payment['approved_by_boss_name'] ?? 'Manager'}',
-                        style: const TextStyle(fontSize: 12),
-                      ),
-                      if (_payment['boss_approved_at'] != null)
-                        Text(
-                          'Timestamp: ${_payment['boss_approved_at'].toString().substring(0, 19).replaceAll('T', ' ')}',
-                          style: const TextStyle(
-                              fontSize: 11, color: Colors.black54),
-                        ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
+    final double pct =
+        _projectBudget > 0 ? (_projectedTotal / _projectBudget) * 100 : 0.0;
+    final double overBy = _projectedTotal - _projectBudget;
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: _isOverBudget ? Colors.red.shade50 : Colors.green.shade50,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(
+          color: _isOverBudget ? Colors.red.shade400 : Colors.green.shade300,
+          width: _isOverBudget ? 1.5 : 1.0,
         ),
-        actions: [
-          ElevatedButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Close Slip'),
-          ),
-        ],
       ),
-    );
-  }
-
-  void _showOfficialPvVoucher() {
-    final amount = (_payment['invoice_amount'] as num?)?.toDouble() ?? 0.0;
-    final projectLabel = _payment['projects'] != null
-        ? '${_payment['projects']['project_code']} - ${_payment['projects']['project_name']}'
-        : (_payment['project_ref'] ?? '-');
-    final isPvApproved = _payment['status'] == 'PV Approved' ||
-        _payment['status'] == 'Paid & Completed' ||
-        _payment['status'] == 'PV Issued / Paid';
-
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        contentPadding: EdgeInsets.zero,
-        content: SizedBox(
-          width: 580,
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    const Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'HAMZA ENGINEERING SDN. BHD.',
-                          style: TextStyle(
-                              fontWeight: FontWeight.bold,
-                              fontSize: 16,
-                              color: Color(0xFF1E3A8A)),
-                        ),
-                        Text('Finance & Internal Control Department',
-                            style: TextStyle(fontSize: 11, color: Colors.grey)),
-                      ],
-                    ),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 12, vertical: 6),
-                      decoration: BoxDecoration(
-                        color: Colors.purple.shade50,
-                        border: Border.all(color: Colors.purple),
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                      child: const Text(
-                        'PAYMENT VOUCHER',
-                        style: TextStyle(
-                            fontWeight: FontWeight.bold,
-                            color: Colors.purple,
-                            fontSize: 13),
-                      ),
-                    ),
-                  ],
-                ),
-                const Divider(height: 24, thickness: 1.5),
-                _slipRow('Voucher No. (PV):', _payment['pv_number'] ?? '-'),
-                _slipRow('Linked PO No.:', _payment['po_number'] ?? '-'),
-                _slipRow('Project:', projectLabel),
-                _slipRow('Payee / Supplier:', _payment['supplier_name'] ?? '-'),
-                _slipRow('Invoice / Ref No.:', _payment['invoice_number'] ?? '-'),
-                _slipRow('Payment Status:', _payment['status'] ?? '-'),
-                const SizedBox(height: 10),
-                Container(
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: Colors.teal.shade50,
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  child: const Row(
-                    children: [
-                      Icon(Icons.verified, size: 18, color: Colors.teal),
-                      SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          '3-Way Match Control Passed: Purchase Order (PO), Delivery Order (DO), and Supplier Invoice Verified.',
-                          style: TextStyle(
-                              fontSize: 11.5, fontWeight: FontWeight.w600),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const Divider(height: 24),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    const Text('NET PAYABLE AMOUNT:',
-                        style: TextStyle(
-                            fontWeight: FontWeight.bold, fontSize: 14)),
-                    Text(
-                      _currencyFormat.format(amount),
-                      style: const TextStyle(
-                          fontWeight: FontWeight.bold,
-                          fontSize: 18,
-                          color: Colors.teal),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 18),
-                Row(
-                  children: [
-                    Expanded(
-                      child: Container(
-                        padding: const EdgeInsets.all(10),
-                        decoration: BoxDecoration(
-                          border: Border.all(color: Colors.grey.shade300),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text('PREPARED & VERIFIED BY:',
-                                style: TextStyle(
-                                    fontSize: 10,
-                                    fontWeight: FontWeight.bold,
-                                    color: Colors.grey)),
-                            const SizedBox(height: 4),
-                            Text(
-                              _payment['verified_by_accountant_name'] ??
-                                  'Accountant',
-                              style: const TextStyle(
-                                  fontWeight: FontWeight.bold, fontSize: 12.5),
-                            ),
-                            const Text('Role: Accountant',
-                                style: TextStyle(fontSize: 11)),
-                          ],
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Container(
-                        padding: const EdgeInsets.all(10),
-                        decoration: BoxDecoration(
-                          color: isPvApproved
-                              ? Colors.green.shade50
-                              : Colors.orange.shade50,
-                          border: Border.all(
-                              color: isPvApproved
-                                  ? Colors.green.shade300
-                                  : Colors.orange.shade300),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              isPvApproved
-                                  ? 'PV APPROVED BY MANAGER:'
-                                  : 'AWAITING MANAGER APPROVAL:',
-                              style: TextStyle(
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.bold,
-                                  color: isPvApproved
-                                      ? Colors.green.shade800
-                                      : Colors.orange.shade900),
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              isPvApproved
-                                  ? (_payment['pv_approved_by_name'] ??
-                                      _payment['approved_by_boss_name'] ??
-                                      'Manager')
-                                  : 'Pending Authorization',
-                              style: const TextStyle(
-                                  fontWeight: FontWeight.bold, fontSize: 12.5),
-                            ),
-                            const Text('Role: Manager / Approver',
-                                style: TextStyle(fontSize: 11)),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ),
-        actions: [
-          ElevatedButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Close Voucher'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _slipRow(String label, String value) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Row(
+      child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          SizedBox(
-            width: 150,
-            child: Text(label,
-                style: TextStyle(fontSize: 12.5, color: Colors.grey.shade700)),
+          Row(
+            children: [
+              Icon(
+                _isOverBudget
+                    ? Icons.warning_amber_rounded
+                    : Icons.account_balance_wallet_outlined,
+                color:
+                    _isOverBudget ? Colors.red.shade800 : Colors.green.shade800,
+                size: 20,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  _isOverBudget
+                      ? 'OVER-BUDGET ALERT: Exceeds Project Budget by ${_currencyFormat.format(overBy)} (${pct.toStringAsFixed(1)}%)'
+                      : 'Budget Impact Check: Within Budget (${pct.toStringAsFixed(1)}% Projected Utilization)',
+                  style: TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 13,
+                    color: _isOverBudget
+                        ? Colors.red.shade900
+                        : Colors.green.shade900,
+                  ),
+                ),
+              ),
+            ],
           ),
-          Expanded(
-            child: Text(value,
-                style: const TextStyle(
-                    fontSize: 12.5, fontWeight: FontWeight.w600)),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 18,
+            runSpacing: 4,
+            children: [
+              Text('Project Budget: ${_currencyFormat.format(_projectBudget)}',
+                  style: const TextStyle(fontSize: 12)),
+              Text(
+                  'Existing Committed: ${_currencyFormat.format(_existingCommitted)}',
+                  style: const TextStyle(fontSize: 12)),
+              Text('This PO: ${_currencyFormat.format(_thisPoAmount)}',
+                  style: const TextStyle(
+                      fontSize: 12, fontWeight: FontWeight.bold)),
+              Text(
+                  'Projected Total: ${_currencyFormat.format(_projectedTotal)}',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.bold,
+                    color: _isOverBudget
+                        ? Colors.red.shade900
+                        : Colors.green.shade900,
+                  )),
+            ],
           ),
+          if (_isOverBudget) ...[
+            const SizedBox(height: 8),
+            CheckboxListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              controlAffinity: ListTileControlAffinity.leading,
+              activeColor: Colors.red.shade700,
+              title: Text(
+                'Confirm Executive Budget Override (Justification remarks required below)',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.bold,
+                  color: Colors.red.shade900,
+                ),
+              ),
+              value: _budgetOverrideConfirmed,
+              onChanged: (val) =>
+                  setState(() => _budgetOverrideConfirmed = val ?? false),
+            ),
+          ],
         ],
       ),
     );
   }
 
-  // =========================================================================
-  // WORKFLOW CONTROL ACTIONS (SEGREGATION OF DUTIES)
-  // =========================================================================
-
-  // 1. MANAGER: Approve PO Request
-  Future<void> _managerApprovePo() async {
-    setState(() => _isProcessing = true);
-    try {
-      String poNumber;
-      try {
-        final rpcRes = await _supabase.rpc('generate_po_number');
-        poNumber = rpcRes.toString();
-      } catch (_) {
-        poNumber =
-            'PO-${DateTime.now().year}-${DateTime.now().millisecondsSinceEpoch.toString().substring(9)}';
-      }
-
-      final remarks = _controlRemarksCtrl.text.trim();
-
-      await _supabase.from('payments').update({
-        'status': 'PO Approved',
-        'po_number': poNumber,
-        'approved_by_boss_id': _userId,
-        'approved_by_boss_name': _userName,
-        'boss_approved_at': DateTime.now().toIso8601String(),
-        if (remarks.isNotEmpty) 'boss_remarks': remarks,
-      }).eq('id', _payment['id']);
-
-      await _logAudit(
-        'PO_APPROVED',
-        'Manager ($_userName) approved PO and generated $poNumber${remarks.isNotEmpty ? " — Remarks: $remarks" : ""}',
-      );
-
-      _controlRemarksCtrl.clear();
-      _showSnack('PO Approved! Official PO Number: $poNumber');
-      await _fetchDetailsAndLogs();
-      widget.onUpdated();
-    } catch (e) {
-      _showSnack('Failed to approve PO: $e', isError: true);
-    } finally {
-      if (mounted) setState(() => _isProcessing = false);
-    }
-  }
-
-  // 2. MANAGER: Reject PO Request
-  Future<void> _managerRejectPo() async {
-    final remarks = _controlRemarksCtrl.text.trim();
-    if (remarks.isEmpty) {
-      _showSnack('Please enter rejection reason in remarks first.',
-          isError: true);
-      return;
-    }
-
-    setState(() => _isProcessing = true);
-    try {
-      await _supabase.from('payments').update({
-        'status': 'PO Rejected',
-        'boss_remarks': remarks,
-      }).eq('id', _payment['id']);
-
-      await _logAudit(
-        'PO_REJECTED',
-        'Manager ($_userName) rejected PO request — Reason: $remarks',
-      );
-
-      _controlRemarksCtrl.clear();
-      _showSnack('PO Request has been rejected.');
-      await _fetchDetailsAndLogs();
-      widget.onUpdated();
-    } catch (e) {
-      _showSnack('Error rejecting PO: $e', isError: true);
-    } finally {
-      if (mounted) setState(() => _isProcessing = false);
-    }
-  }
-
-  // 3. PIC: Submit DO & Invoice for Accountant 3-Way Match
-  Future<void> _picSubmitForAccountantVerification() async {
-    final uploadedTypes =
-        _documents.map((d) => d['doc_type'].toString()).toSet();
-
-    if (!uploadedTypes.contains('Delivery Order (DO)') ||
-        !uploadedTypes.contains('Invoice')) {
-      _showSnack(
-        'Control Block: You must upload BOTH "Delivery Order (DO)" and "Invoice" before submitting to Accountant.',
-        isError: true,
-      );
-      return;
-    }
-
-    setState(() => _isProcessing = true);
-    try {
-      await _supabase.from('payments').update({
-        'status': 'Pending Accountant Verification',
-      }).eq('id', _payment['id']);
-
-      await _logAudit(
-        'SUBMITTED_FOR_VERIFICATION',
-        'PIC ($_userName) uploaded DO & Invoice and submitted for Accountant 3-Way Match.',
-      );
-
-      _showSnack('Submitted to Accountant for 3-Way Match!');
-      await _fetchDetailsAndLogs();
-      widget.onUpdated();
-    } catch (e) {
-      _showSnack('Submission error: $e', isError: true);
-    } finally {
-      if (mounted) setState(() => _isProcessing = false);
-    }
-  }
-
-  // 4. ACCOUNTANT: Flag Discrepancy / Needs Clarification
-  Future<void> _accountantFlagClarification() async {
-    final remarks = _controlRemarksCtrl.text.trim();
-    if (remarks.isEmpty) {
-      _showSnack('Please state what needs clarification in the remarks box.',
-          isError: true);
-      return;
-    }
-
-    setState(() => _isProcessing = true);
-    try {
-      await _supabase.from('payments').update({
-        'status': 'Needs Clarification',
-        'remarks': remarks,
-      }).eq('id', _payment['id']);
-
-      await _logAudit(
-        'NEEDS_CLARIFICATION',
-        'Accountant ($_userName) flagged for clarification: $remarks',
-      );
-
-      _controlRemarksCtrl.clear();
-      _showSnack('Flagged as Needs Clarification and returned to PIC.');
-      await _fetchDetailsAndLogs();
-      widget.onUpdated();
-    } catch (e) {
-      _showSnack('Error updating status: $e', isError: true);
-    } finally {
-      if (mounted) setState(() => _isProcessing = false);
-    }
-  }
-
-  // 5. ACCOUNTANT: Verify 3-Way Match & Route PV to Manager (Cannot self-approve/pay)
-  Future<void> _accountantIssuePvForManagerApproval() async {
-    if (!_matchPo || !_matchDo || !_matchInvoice) {
-      _showSnack(
-        'Control Block: All 3-Way Matching checkboxes (PO, DO, Invoice) must be verified before generating PV.',
-        isError: true,
-      );
-      return;
-    }
-
-    setState(() => _isProcessing = true);
-    try {
-      String pvNumber;
-      try {
-        final rpcRes = await _supabase.rpc('generate_pv_number');
-        pvNumber = rpcRes.toString();
-      } catch (_) {
-        pvNumber =
-            'PV-${DateTime.now().year}-${DateTime.now().millisecondsSinceEpoch.toString().substring(9)}';
-      }
-
-      final remarks = _controlRemarksCtrl.text.trim();
-
-      await _supabase.from('payments').update({
-        'status': 'Pending PV Approval',
-        'pv_number': pvNumber,
-        'match_po': true,
-        'match_do': true,
-        'match_invoice': true,
-        'verified_by_accountant_id': _userId,
-        'verified_by_accountant_name': _userName,
-        'accountant_verified_at': DateTime.now().toIso8601String(),
-        if (remarks.isNotEmpty) 'remarks': remarks,
-      }).eq('id', _payment['id']);
-
-      await _logAudit(
-        'PV_SUBMITTED_FOR_APPROVAL',
-        'Accountant ($_userName) verified 3-Way Match, generated $pvNumber, and routed to Manager for PV Approval.',
-      );
-
-      _controlRemarksCtrl.clear();
-      _showSnack('$pvNumber generated and sent to Manager for PV Approval!');
-      await _fetchDetailsAndLogs();
-      widget.onUpdated();
-    } catch (e) {
-      _showSnack('Error submitting PV: $e', isError: true);
-    } finally {
-      if (mounted) setState(() => _isProcessing = false);
-    }
-  }
-
-  // 6. MANAGER: Approve Payment Voucher (PV)
-  Future<void> _managerApprovePv() async {
-    setState(() => _isProcessing = true);
-    try {
-      final remarks = _controlRemarksCtrl.text.trim();
-
-      await _supabase.from('payments').update({
-        'status': 'PV Approved',
-        'pv_approved_by_id': _userId,
-        'pv_approved_by_name': _userName,
-        'pv_approved_at': DateTime.now().toIso8601String(),
-        if (remarks.isNotEmpty) 'boss_remarks': remarks,
-      }).eq('id', _payment['id']);
-
-      await _logAudit(
-        'PV_APPROVED',
-        'Manager ($_userName) approved Payment Voucher ${_payment['pv_number'] ?? ''}${remarks.isNotEmpty ? " — Remarks: $remarks" : ""}',
-      );
-
-      _controlRemarksCtrl.clear();
-      _showSnack(
-          'Payment Voucher Approved! Accountant may now disburse payment.');
-      await _fetchDetailsAndLogs();
-      widget.onUpdated();
-    } catch (e) {
-      _showSnack('Failed to approve PV: $e', isError: true);
-    } finally {
-      if (mounted) setState(() => _isProcessing = false);
-    }
-  }
-
-  // 7. MANAGER: Return PV to Accountant for Review
-  Future<void> _managerReturnPv() async {
-    final remarks = _controlRemarksCtrl.text.trim();
-    if (remarks.isEmpty) {
-      _showSnack('Please enter reason for returning PV in remarks first.',
-          isError: true);
-      return;
-    }
-
-    setState(() => _isProcessing = true);
-    try {
-      await _supabase.from('payments').update({
-        'status': 'Pending Accountant Verification',
-        'boss_remarks': remarks,
-      }).eq('id', _payment['id']);
-
-      await _logAudit(
-        'PV_RETURNED',
-        'Manager ($_userName) returned ${_payment['pv_number'] ?? 'PV'} to Accountant — Reason: $remarks',
-      );
-
-      _controlRemarksCtrl.clear();
-      _showSnack('PV returned to Accountant for review.');
-      await _fetchDetailsAndLogs();
-      widget.onUpdated();
-    } catch (e) {
-      _showSnack('Error returning PV: $e', isError: true);
-    } finally {
-      if (mounted) setState(() => _isProcessing = false);
-    }
-  }
-
-  // 8. ACCOUNTANT: Complete Payment & Upload Proof (Only after 'PV Approved')
-  Future<void> _accountantCompletePayment() async {
-    final uploadedTypes =
-        _documents.map((d) => d['doc_type'].toString()).toSet();
-
-    if (!uploadedTypes.contains('Proof of Payment') &&
-        !uploadedTypes.contains('Official Receipt')) {
-      _showSnack(
-        'Control Block: Upload "Proof of Payment" or "Official Receipt" above before marking as Paid & Completed.',
-        isError: true,
-      );
-      return;
-    }
-
-    setState(() => _isProcessing = true);
-    try {
-      final remarks = _controlRemarksCtrl.text.trim();
-
-      await _supabase.from('payments').update({
-        'status': 'Paid & Completed',
-        if (remarks.isNotEmpty) 'remarks': remarks,
-      }).eq('id', _payment['id']);
-
-      await _logAudit(
-        'PAYMENT_COMPLETED',
-        'Accountant ($_userName) uploaded proof of payment and completed ${_payment['pv_number'] ?? ''}.',
-      );
-
-      _controlRemarksCtrl.clear();
-      _showSnack('Payment Completed & Record Locked!');
-      await _fetchDetailsAndLogs();
-      widget.onUpdated();
-    } catch (e) {
-      _showSnack('Error completing payment: $e', isError: true);
-    } finally {
-      if (mounted) setState(() => _isProcessing = false);
-    }
-  }
-
-  // =========================================================================
-  // MAIN DIALOG UI
-  // =========================================================================
   @override
   Widget build(BuildContext context) {
-    final status = _payment['status'] ?? 'Pending PO Approval';
-    final amount = (_payment['invoice_amount'] as num?)?.toDouble() ?? 0.0;
+    final status = (_payment['status'] ?? 'Pending PO Approval').toString();
+    final amount = _thisPoAmount;
     final projectLabel = _payment['projects'] != null
         ? '${_payment['projects']['project_code']} - ${_payment['projects']['project_name']}'
-        : (_payment['project_ref'] ?? '-');
-    final isLocked = status == 'Paid & Completed' ||
-        status == 'PV Issued / Paid' ||
-        status == 'PO Rejected';
+        : (_payment['project_ref'] ?? '-').toString();
+    final isLocked = status == 'Paid & Completed' || status == 'PO Rejected';
 
     return AlertDialog(
       title: Row(
@@ -928,43 +735,21 @@ class _PaymentDetailDialogState extends State<PaymentDetailDialog> {
                       children: [
                         _infoItem('Project', projectLabel),
                         _infoItem('Amount', _currencyFormat.format(amount)),
-                        _infoItem('Due Date', _payment['due_date'] ?? '-'),
+                        _infoItem('Due Date',
+                            (_payment['due_date'] ?? '-').toString()),
                         _infoItem('Current Stage', status),
                         _infoItem(
                           'Official PO No.',
-                          _payment['po_number'] ?? 'Pending Manager Approval',
+                          (_payment['po_number'] ?? 'Pending Manager Approval')
+                              .toString(),
                         ),
                         _infoItem(
                           'Official PV No.',
-                          _payment['pv_number'] ?? 'Pending Accountant PV',
+                          (_payment['pv_number'] ?? 'Pending Accountant PV')
+                              .toString(),
                         ),
                       ],
                     ),
-                    if (_payment['po_number'] != null ||
-                        _payment['pv_number'] != null) ...[
-                      const SizedBox(height: 12),
-                      Wrap(
-                        spacing: 10,
-                        runSpacing: 8,
-                        children: [
-                          if (_payment['po_number'] != null)
-                            OutlinedButton.icon(
-                              onPressed: _showOfficialPoSlip,
-                              icon: const Icon(Icons.receipt_long, size: 16),
-                              label: Text(
-                                  'View Official PO (${_payment['po_number']})'),
-                            ),
-                          if (_payment['pv_number'] != null)
-                            OutlinedButton.icon(
-                              onPressed: _showOfficialPvVoucher,
-                              icon:
-                                  const Icon(Icons.request_page, size: 16),
-                              label: Text(
-                                  'View Payment Voucher (${_payment['pv_number']})'),
-                            ),
-                        ],
-                      ),
-                    ],
                     if ((_payment['description'] ?? '')
                         .toString()
                         .isNotEmpty) ...[
@@ -1006,6 +791,7 @@ class _PaymentDetailDialogState extends State<PaymentDetailDialog> {
                   children: [
                     Expanded(
                       child: DropdownButtonFormField<String>(
+                        key: ValueKey(_selectedDocType),
                         initialValue: _selectedDocType,
                         decoration: const InputDecoration(
                           labelText: 'Document Type',
@@ -1086,16 +872,19 @@ class _PaymentDetailDialogState extends State<PaymentDetailDialog> {
                   child: ListView.separated(
                     shrinkWrap: true,
                     itemCount: _auditLogs.length,
-                    separatorBuilder: (_, _) => const Divider(height: 1),
+                    separatorBuilder: (_, __) => const Divider(height: 1),
                     itemBuilder: (ctx, i) {
                       final log = _auditLogs[i];
+                      final created = (log['created_at'] ?? '').toString();
+                      final shortTime =
+                          created.length >= 16 ? created.substring(0, 16) : created;
                       return ListTile(
                         dense: true,
                         leading: const Icon(Icons.history, size: 18),
-                        title: Text(log['description'] ?? '',
+                        title: Text((log['description'] ?? '').toString(),
                             style: const TextStyle(fontSize: 12)),
                         subtitle: Text(
-                          'By ${log['performed_by_name']} • ${log['created_at']?.toString().substring(0, 16) ?? ''}',
+                          'By ${log['performed_by_name'] ?? 'Staff'} • $shortTime',
                           style: const TextStyle(fontSize: 11),
                         ),
                       );
@@ -1110,7 +899,7 @@ class _PaymentDetailDialogState extends State<PaymentDetailDialog> {
   }
 
   Widget _buildRoleControlPanel(String status) {
-    // 1. MANAGER PO APPROVAL
+    // PANEL 1: MANAGER PO APPROVAL + OVER-BUDGET GUARD
     if (_isManager && status == 'Pending PO Approval') {
       return Container(
         padding: const EdgeInsets.all(14),
@@ -1129,12 +918,15 @@ class _PaymentDetailDialogState extends State<PaymentDetailDialog> {
                   fontSize: 15,
                   color: Colors.purple),
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 10),
+            _buildBudgetImpactCard(),
             TextField(
               controller: _controlRemarksCtrl,
-              decoration: const InputDecoration(
-                labelText: 'Manager Remarks (Required if rejecting)',
-                border: OutlineInputBorder(),
+              decoration: InputDecoration(
+                labelText: _isOverBudget
+                    ? 'Over-Budget Justification Remarks (Mandatory) *'
+                    : 'Manager Remarks (Required if rejecting)',
+                border: const OutlineInputBorder(),
                 fillColor: Colors.white,
                 filled: true,
               ),
@@ -1151,11 +943,18 @@ class _PaymentDetailDialogState extends State<PaymentDetailDialog> {
                 ),
                 const SizedBox(width: 12),
                 ElevatedButton.icon(
-                  onPressed: _isProcessing ? null : _managerApprovePo,
+                  onPressed: (_isProcessing ||
+                          (_isOverBudget && !_budgetOverrideConfirmed))
+                      ? null
+                      : _managerApprovePo,
                   icon: const Icon(Icons.check_circle),
-                  label: const Text('Approve PO & Generate PO No.'),
+                  label: Text(_isOverBudget
+                      ? 'Approve Over-Budget PO'
+                      : 'Approve PO & Generate PO No.'),
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.purple.shade700,
+                    backgroundColor: _isOverBudget
+                        ? Colors.red.shade700
+                        : Colors.purple.shade700,
                     foregroundColor: Colors.white,
                   ),
                 ),
@@ -1166,7 +965,7 @@ class _PaymentDetailDialogState extends State<PaymentDetailDialog> {
       );
     }
 
-    // 2. PIC DELIVERY & INVOICE SUBMISSION
+    // PANEL 2: PIC UPLOAD DO & INVOICE
     if (_userRole == 'pic' &&
         (status == 'PO Approved' || status == 'Needs Clarification')) {
       return Container(
@@ -1188,7 +987,7 @@ class _PaymentDetailDialogState extends State<PaymentDetailDialog> {
             ),
             const SizedBox(height: 6),
             const Text(
-              'Upload both Delivery Order (DO) and Supplier Invoice above, then submit to Accountant for 3-Way Match.',
+              'Upload both Delivery Order (DO) and Supplier Invoice above, then submit to Accountant for 3-Way Match & Payment Voucher preparation.',
               style: TextStyle(fontSize: 13),
             ),
             const SizedBox(height: 10),
@@ -1210,11 +1009,9 @@ class _PaymentDetailDialogState extends State<PaymentDetailDialog> {
       );
     }
 
-    // 3. ACCOUNTANT 3-WAY MATCH & PV GENERATION (ROUTES TO MANAGER FOR APPROVAL)
+    // PANEL 3: ACCOUNTANT 3-WAY MATCH & ROUTE PV TO MANAGER
     if (_userRole == 'accountant' &&
         (status == 'Pending Accountant Verification' ||
-            status == 'Pending 3-Way Match' ||
-            status == 'PO Approved' ||
             status == 'Needs Clarification')) {
       return Container(
         padding: const EdgeInsets.all(14),
@@ -1262,7 +1059,7 @@ class _PaymentDetailDialogState extends State<PaymentDetailDialog> {
             TextField(
               controller: _controlRemarksCtrl,
               decoration: const InputDecoration(
-                labelText: 'Accountant Control Remarks',
+                labelText: 'Accountant Remarks / Clarification Note',
                 border: OutlineInputBorder(),
                 fillColor: Colors.white,
                 filled: true,
@@ -1284,7 +1081,7 @@ class _PaymentDetailDialogState extends State<PaymentDetailDialog> {
                   onPressed: _isProcessing
                       ? null
                       : _accountantIssuePvForManagerApproval,
-                  icon: const Icon(Icons.verified),
+                  icon: const Icon(Icons.send),
                   label: const Text('Verify 3-Way Match & Submit PV'),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: Colors.teal.shade700,
@@ -1298,35 +1095,35 @@ class _PaymentDetailDialogState extends State<PaymentDetailDialog> {
       );
     }
 
-    // 4. MANAGER PV APPROVAL CONTROL
+    // PANEL 4: MANAGER PV APPROVAL
     if (_isManager && status == 'Pending PV Approval') {
       return Container(
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
-          color: Colors.purple.shade50,
+          color: Colors.indigo.shade50,
           borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: Colors.purple.shade300),
+          border: Border.all(color: Colors.indigo.shade300),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'Manager PV Approval Control (${_payment['pv_number'] ?? ''})',
-              style: const TextStyle(
+              'Manager Payment Voucher Approval (${_payment['pv_number'] ?? 'PV'})',
+              style: TextStyle(
                   fontWeight: FontWeight.bold,
                   fontSize: 15,
-                  color: Colors.purple),
+                  color: Colors.indigo.shade800),
             ),
             const SizedBox(height: 6),
-            const Text(
-              'Accountant has verified the 3-Way Match (PO, DO, Invoice). Approve this Payment Voucher before funds can be disbursed.',
-              style: TextStyle(fontSize: 13),
+            Text(
+              '3-Way Match verified by ${_payment['verified_by_accountant_name'] ?? 'Accountant'}. Authorize this PV so Accountant can release bank payment.',
+              style: const TextStyle(fontSize: 13),
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 10),
             TextField(
               controller: _controlRemarksCtrl,
               decoration: const InputDecoration(
-                labelText: 'Manager Remarks (Required if returning PV)',
+                labelText: 'Manager PV Remarks (Required if returning)',
                 border: OutlineInputBorder(),
                 fillColor: Colors.white,
                 filled: true,
@@ -1345,10 +1142,10 @@ class _PaymentDetailDialogState extends State<PaymentDetailDialog> {
                 const SizedBox(width: 12),
                 ElevatedButton.icon(
                   onPressed: _isProcessing ? null : _managerApprovePv,
-                  icon: const Icon(Icons.approval),
+                  icon: const Icon(Icons.verified),
                   label: const Text('Approve PV'),
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.purple.shade700,
+                    backgroundColor: Colors.indigo.shade700,
                     foregroundColor: Colors.white,
                   ),
                 ),
@@ -1359,7 +1156,7 @@ class _PaymentDetailDialogState extends State<PaymentDetailDialog> {
       );
     }
 
-    // 5. ACCOUNTANT FINAL PAYMENT DISBURSEMENT (ONLY AFTER 'PV Approved')
+    // PANEL 5: ACCOUNTANT COMPLETE PAYMENT (ONLY AFTER PV APPROVED)
     if (_userRole == 'accountant' && status == 'PV Approved') {
       return Container(
         padding: const EdgeInsets.all(14),
@@ -1372,7 +1169,7 @@ class _PaymentDetailDialogState extends State<PaymentDetailDialog> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'Final Payment Disbursement (${_payment['pv_number'] ?? ''})',
+              'Final Payment Disbursement (${_payment['pv_number'] ?? 'PV'} Approved)',
               style: TextStyle(
                   fontWeight: FontWeight.bold,
                   fontSize: 15,
@@ -1380,14 +1177,14 @@ class _PaymentDetailDialogState extends State<PaymentDetailDialog> {
             ),
             const SizedBox(height: 6),
             Text(
-              'PV approved by Manager (${_payment['pv_approved_by_name'] ?? 'Manager'}). Upload "Proof of Payment" or "Official Receipt" above, then complete payment.',
+              'PV authorized by ${_payment['pv_approved_by_name'] ?? 'Manager'}. Upload Proof of Payment / Official Receipt above, then lock this record as Paid & Completed.',
               style: const TextStyle(fontSize: 13),
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 10),
             TextField(
               controller: _controlRemarksCtrl,
               decoration: const InputDecoration(
-                labelText: 'Bank Transfer Ref / Payment Notes (Optional)',
+                labelText: 'Bank Transfer Reference / Payment Remarks',
                 border: OutlineInputBorder(),
                 fillColor: Colors.white,
                 filled: true,
@@ -1398,8 +1195,8 @@ class _PaymentDetailDialogState extends State<PaymentDetailDialog> {
               alignment: Alignment.centerRight,
               child: ElevatedButton.icon(
                 onPressed: _isProcessing ? null : _accountantCompletePayment,
-                icon: const Icon(Icons.paid),
-                label: const Text('Complete Payment & Upload Proof'),
+                icon: const Icon(Icons.lock_outline),
+                label: const Text('Complete Payment & Lock'),
                 style: ElevatedButton.styleFrom(
                   backgroundColor: Colors.green.shade700,
                   foregroundColor: Colors.white,
@@ -1411,9 +1208,7 @@ class _PaymentDetailDialogState extends State<PaymentDetailDialog> {
       );
     }
 
-    // 6. LOCKED / WAITING STATE
-    final isCompleted =
-        status == 'Paid & Completed' || status == 'PV Issued / Paid';
+    // DEFAULT STATUS BANNER
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
@@ -1423,15 +1218,15 @@ class _PaymentDetailDialogState extends State<PaymentDetailDialog> {
       child: Row(
         children: [
           Icon(
-            isCompleted ? Icons.lock : Icons.hourglass_bottom,
+            status == 'Paid & Completed' ? Icons.lock : Icons.hourglass_bottom,
             size: 18,
             color: Colors.black54,
           ),
           const SizedBox(width: 10),
           Expanded(
             child: Text(
-              isCompleted
-                  ? 'Record Paid & Locked. Official Voucher ${_payment['pv_number'] ?? ''} verified by ${_payment['verified_by_accountant_name'] ?? 'Accountant'}.'
+              status == 'Paid & Completed'
+                  ? 'Record Verified & Locked. Official Voucher ${_payment['pv_number'] ?? ''} approved by ${_payment['pv_approved_by_name'] ?? 'Manager'} and paid by ${_payment['verified_by_accountant_name'] ?? 'Accountant'}.'
                   : 'Current Stage: $status. Waiting for the assigned role to complete the next control step.',
               style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
             ),
