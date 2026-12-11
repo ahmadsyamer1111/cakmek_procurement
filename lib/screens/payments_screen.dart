@@ -586,15 +586,15 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
                           final mandatoryUploads = [
                             {
                               'doc_type': 'Quotation',
-                              'file': selectedQuotationFile!
+                              'file': selectedQuotationFile!,
                             },
                             {
                               'doc_type': 'Purchase Requisition (PR)',
-                              'file': selectedPrFile!
+                              'file': selectedPrFile!,
                             },
                             {
                               'doc_type': 'Purchase Order (PO)',
-                              'file': selectedPoFile!
+                              'file': selectedPoFile!,
                             },
                           ];
 
@@ -956,5 +956,4 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
       ),
     );
   }
-
 }
