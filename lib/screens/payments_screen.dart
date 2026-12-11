@@ -1,4 +1,4 @@
-import 'dart:typed_data';
+﻿import 'dart:typed_data';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
@@ -200,6 +200,8 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
 
     final List<String> allDocOptions = [
       'Quotation',
+      'Purchase Requisition (PR)',
+      'Purchase Order (PO)',
       'Delivery Order (DO)',
       'Invoice',
       'Official Receipt',
@@ -207,362 +209,460 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
     ];
     final Set<String> selectedRequiredDocs = {
       'Quotation',
+      'Purchase Requisition (PR)',
+      'Purchase Order (PO)',
       'Delivery Order (DO)',
       'Invoice',
       'Proof of Payment',
     };
 
     XFile? selectedQuotationFile;
+    XFile? selectedPrFile;
+    XFile? selectedPoFile;
     bool isSaving = false;
 
     showDialog(
       context: context,
       barrierDismissible: false,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => AlertDialog(
-          title: const Text('New PO / Expense Request'),
-          content: SizedBox(
-            width: 560,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      color: Colors.purple.shade50,
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: Colors.purple.shade200),
+        builder: (ctx, setDialogState) {
+          final attachedCount = [
+            selectedQuotationFile,
+            selectedPrFile,
+            selectedPoFile,
+          ].where((f) => f != null).length;
+
+          final allThreeDocsAttached = attachedCount == 3;
+
+          Widget buildDocUploadTile({
+            required String label,
+            required XFile? file,
+            required ValueChanged<XFile> onPicked,
+          }) {
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: OutlinedButton.icon(
+                onPressed: isSaving
+                    ? null
+                    : () async {
+                        const typeGroup = XTypeGroup(
+                          label: 'Documents & Images',
+                          extensions: ['pdf', 'png', 'jpg', 'jpeg'],
+                        );
+                        final picked =
+                            await openFile(acceptedTypeGroups: [typeGroup]);
+                        if (picked != null) {
+                          setDialogState(() => onPicked(picked));
+                        }
+                      },
+                icon: Icon(
+                  file != null ? Icons.check_circle : Icons.upload_file,
+                  color: file != null
+                      ? Colors.green.shade700
+                      : const Color(0xFF1E3A8A),
+                ),
+                label: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    file != null
+                        ? '$label: ${file.name}'
+                        : 'Upload $label (PDF / Image) *',
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size(double.infinity, 44),
+                  alignment: Alignment.centerLeft,
+                  side: BorderSide(
+                    color: file != null
+                        ? Colors.green.shade600
+                        : Colors.grey.shade400,
+                  ),
+                ),
+              ),
+            );
+          }
+
+          return AlertDialog(
+            title: const Text('New PO / Expense Request'),
+            content: SizedBox(
+              width: 560,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: Colors.purple.shade50,
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: Colors.purple.shade200),
+                      ),
+                      child: const Row(
+                        children: [
+                          Icon(Icons.info_outline,
+                              size: 18, color: Colors.purple),
+                          SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'Control Rule: All 3 documents (Quotation, PR, and PO) are mandatory before submitting to Manager for authorization.',
+                              style: TextStyle(fontSize: 12),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
-                    child: const Row(
-                      children: [
-                        Icon(Icons.info_outline,
-                            size: 18, color: Colors.purple),
-                        SizedBox(width: 8),
-                        Expanded(
+                    const SizedBox(height: 12),
+                    DropdownButtonFormField<String>(
+                      value: selectedProjectId,
+                      decoration: const InputDecoration(
+                        labelText: 'Select Authorized Project *',
+                        border: OutlineInputBorder(),
+                      ),
+                      items: selectableProjects.map((proj) {
+                        return DropdownMenuItem<String>(
+                          value: proj['id'],
                           child: Text(
-                            'Control Rule: Request and Quotation will be sent to Manager for PO Approval first. Official PO number is generated only after Manager approves.',
-                            style: TextStyle(fontSize: 12),
+                            '${proj["project_code"]} - ${proj["project_name"]}',
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        );
+                      }).toList(),
+                      onChanged: (val) {
+                        if (val != null) {
+                          setDialogState(() => selectedProjectId = val);
+                        }
+                      },
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: refCtrl,
+                            decoration: const InputDecoration(
+                              labelText: 'Request Ref *',
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: TextField(
+                            controller: quoteNoCtrl,
+                            decoration: const InputDecoration(
+                              labelText: 'Quotation / Ref No. *',
+                              border: OutlineInputBorder(),
+                            ),
                           ),
                         ),
                       ],
                     ),
-                  ),
-                  const SizedBox(height: 12),
-                  DropdownButtonFormField<String>(
-                    value: selectedProjectId,
-                    decoration: const InputDecoration(
-                      labelText: 'Select Authorized Project *',
-                      border: OutlineInputBorder(),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: supplierCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Supplier / Subcontractor Name *',
+                        border: OutlineInputBorder(),
+                      ),
                     ),
-                    items: selectableProjects.map((proj) {
-                      return DropdownMenuItem<String>(
-                        value: proj['id'],
-                        child: Text(
-                          '${proj['project_code']} - ${proj['project_name']}',
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      );
-                    }).toList(),
-                    onChanged: (val) {
-                      if (val != null) {
-                        setDialogState(() => selectedProjectId = val);
-                      }
-                    },
-                  ),
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: refCtrl,
-                          decoration: const InputDecoration(
-                            labelText: 'Request Ref *',
-                            border: OutlineInputBorder(),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: amountCtrl,
+                            keyboardType: const TextInputType.numberWithOptions(
+                                decimal: true),
+                            decoration: const InputDecoration(
+                              labelText: 'Requested Amount (RM) *',
+                              border: OutlineInputBorder(),
+                            ),
                           ),
                         ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: TextField(
-                          controller: quoteNoCtrl,
-                          decoration: const InputDecoration(
-                            labelText: 'Quotation / Ref No. *',
-                            border: OutlineInputBorder(),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            icon: const Icon(Icons.event_available, size: 16),
+                            label: Text(
+                              'Payment Due: ${DateFormat('dd MMM yyyy').format(dueDate)}',
+                            ),
+                            onPressed: () async {
+                              final picked = await showDatePicker(
+                                context: ctx,
+                                initialDate: dueDate,
+                                firstDate: DateTime(2020),
+                                lastDate: DateTime(2035),
+                              );
+                              if (picked != null) {
+                                setDialogState(() => dueDate = picked);
+                              }
+                            },
                           ),
                         ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: supplierCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Supplier / Subcontractor Name *',
-                      border: OutlineInputBorder(),
+                      ],
                     ),
-                  ),
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: amountCtrl,
-                          keyboardType: const TextInputType.numberWithOptions(
-                              decimal: true),
-                          decoration: const InputDecoration(
-                            labelText: 'Requested Amount (RM) *',
-                            border: OutlineInputBorder(),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: descCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Scope of Work / Material Description *',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    DropdownButtonFormField<String>(
+                      value: selectedPicId,
+                      decoration: const InputDecoration(
+                        labelText: 'Requesting PIC',
+                        border: OutlineInputBorder(),
+                      ),
+                      items: _staffList.map((staff) {
+                        final roleLabel =
+                            (staff['role'] as String).toUpperCase() == 'BOSS'
+                                ? 'MANAGER'
+                                : (staff['role'] as String).toUpperCase();
+                        return DropdownMenuItem<String>(
+                          value: staff['id'],
+                          child: Text(
+                            '${staff["full_name"]} ($roleLabel)',
+                          ),
+                        );
+                      }).toList(),
+                      onChanged: _userRole == 'pic'
+                          ? null
+                          : (val) => setDialogState(() => selectedPicId = val),
+                    ),
+                    const SizedBox(height: 14),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text(
+                          'Mandatory Documents Before Submission *',
+                          style: TextStyle(
+                              fontWeight: FontWeight.bold, fontSize: 13),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: allThreeDocsAttached
+                                ? Colors.green.shade100
+                                : Colors.orange.shade100,
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Text(
+                            '$attachedCount / 3 Attached',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold,
+                              color: allThreeDocsAttached
+                                  ? Colors.green.shade900
+                                  : Colors.orange.shade900,
+                            ),
                           ),
                         ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          icon: const Icon(Icons.event_available, size: 16),
-                          label: Text(
-                            'Payment Due: ${DateFormat('dd MMM yyyy').format(dueDate)}',
-                          ),
-                          onPressed: () async {
-                            final picked = await showDatePicker(
-                              context: ctx,
-                              initialDate: dueDate,
-                              firstDate: DateTime(2020),
-                              lastDate: DateTime(2035),
-                            );
-                            if (picked != null) {
-                              setDialogState(() => dueDate = picked);
-                            }
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    buildDocUploadTile(
+                      label: '1. Quotation',
+                      file: selectedQuotationFile,
+                      onPicked: (f) => selectedQuotationFile = f,
+                    ),
+                    buildDocUploadTile(
+                      label: '2. Purchase Requisition (PR)',
+                      file: selectedPrFile,
+                      onPicked: (f) => selectedPrFile = f,
+                    ),
+                    buildDocUploadTile(
+                      label: '3. Purchase Order (PO)',
+                      file: selectedPoFile,
+                      onPicked: (f) => selectedPoFile = f,
+                    ),
+                    const SizedBox(height: 10),
+                    const Text(
+                      'Required Control Checklist:',
+                      style:
+                          TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      children: allDocOptions.map((doc) {
+                        final isSelected = selectedRequiredDocs.contains(doc);
+                        return FilterChip(
+                          label:
+                              Text(doc, style: const TextStyle(fontSize: 12)),
+                          selected: isSelected,
+                          onSelected: (val) {
+                            setDialogState(() {
+                              if (val) {
+                                selectedRequiredDocs.add(doc);
+                              } else {
+                                selectedRequiredDocs.remove(doc);
+                              }
+                            });
                           },
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: descCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Scope of Work / Material Description *',
-                      border: OutlineInputBorder(),
+                        );
+                      }).toList(),
                     ),
-                  ),
-                  const SizedBox(height: 12),
-                  DropdownButtonFormField<String>(
-                    value: selectedPicId,
-                    decoration: const InputDecoration(
-                      labelText: 'Requesting PIC',
-                      border: OutlineInputBorder(),
-                    ),
-                    items: _staffList.map((staff) {
-                      final roleLabel = (staff['role'] as String).toUpperCase() == 'BOSS'
-                          ? 'MANAGER'
-                          : (staff['role'] as String).toUpperCase();
-                      return DropdownMenuItem<String>(
-                        value: staff['id'],
-                        child: Text(
-                          '${staff['full_name']} ($roleLabel)',
-                        ),
-                      );
-                    }).toList(),
-                    onChanged: _userRole == 'pic'
-                        ? null
-                        : (val) => setDialogState(() => selectedPicId = val),
-                  ),
-                  const SizedBox(height: 14),
-                  const Text(
-                    'Mandatory Quotation Document *',
-                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
-                  ),
-                  const SizedBox(height: 6),
-                  OutlinedButton.icon(
-                    onPressed: isSaving
-                        ? null
-                        : () async {
-                            const typeGroup = XTypeGroup(
-                              label: 'Quotation Documents',
-                              extensions: ['pdf', 'png', 'jpg', 'jpeg'],
-                            );
-                            final file = await openFile(
-                                acceptedTypeGroups: [typeGroup]);
-                            if (file != null) {
-                              setDialogState(
-                                  () => selectedQuotationFile = file);
-                            }
-                          },
-                    icon: Icon(
-                      selectedQuotationFile != null
-                          ? Icons.check_circle
-                          : Icons.upload_file,
-                      color: selectedQuotationFile != null
-                          ? Colors.green.shade700
-                          : const Color(0xFF1E3A8A),
-                    ),
-                    label: Text(
-                      selectedQuotationFile != null
-                          ? 'Attached: ${selectedQuotationFile!.name}'
-                          : 'Upload Quotation (PDF / Image) *',
-                    ),
-                    style: OutlinedButton.styleFrom(
-                      minimumSize: const Size(double.infinity, 44),
-                      side: BorderSide(
-                        color: selectedQuotationFile != null
-                            ? Colors.green.shade600
-                            : Colors.grey.shade400,
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: remarksCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Justification / Remarks for Manager',
+                        border: OutlineInputBorder(),
                       ),
                     ),
-                  ),
-                  const SizedBox(height: 14),
-                  const Text(
-                    'Required Control Documents:',
-                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
-                  ),
-                  const SizedBox(height: 6),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 4,
-                    children: allDocOptions.map((doc) {
-                      final isSelected = selectedRequiredDocs.contains(doc);
-                      return FilterChip(
-                        label: Text(doc, style: const TextStyle(fontSize: 12)),
-                        selected: isSelected,
-                        onSelected: (val) {
-                          setDialogState(() {
-                            if (val) {
-                              selectedRequiredDocs.add(doc);
-                            } else {
-                              selectedRequiredDocs.remove(doc);
-                            }
-                          });
-                        },
-                      );
-                    }).toList(),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: remarksCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Justification / Remarks for Manager',
-                      border: OutlineInputBorder(),
-                    ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: isSaving ? null : () => Navigator.pop(ctx),
-              child: const Text('Cancel'),
-            ),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF1E3A8A),
-                foregroundColor: Colors.white,
+            actions: [
+              TextButton(
+                onPressed: isSaving ? null : () => Navigator.pop(ctx),
+                child: const Text('Cancel'),
               ),
-              onPressed: (isSaving || selectedQuotationFile == null)
-                  ? null
-                  : () async {
-                      final supplier = supplierCtrl.text.trim();
-                      final quoteNo = quoteNoCtrl.text.trim();
-                      final amount = double.tryParse(amountCtrl.text.trim());
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF1E3A8A),
+                  foregroundColor: Colors.white,
+                ),
+                onPressed: (isSaving || !allThreeDocsAttached)
+                    ? null
+                    : () async {
+                        final supplier = supplierCtrl.text.trim();
+                        final quoteNo = quoteNoCtrl.text.trim();
+                        final amount = double.tryParse(amountCtrl.text.trim());
 
-                      if (supplier.isEmpty ||
-                          quoteNo.isEmpty ||
-                          amount == null) {
-                        _showSnack(
-                          'Please fill in Supplier, Quotation/Ref No., and valid Amount.',
-                          isError: true,
-                        );
-                        return;
-                      }
+                        if (supplier.isEmpty ||
+                            quoteNo.isEmpty ||
+                            amount == null) {
+                          _showSnack(
+                            'Please fill in Supplier, Quotation/Ref No., and valid Amount.',
+                            isError: true,
+                          );
+                          return;
+                        }
 
-                      setDialogState(() => isSaving = true);
+                        setDialogState(() => isSaving = true);
 
-                      try {
-                        final selectedProj = selectableProjects.firstWhere(
-                          (p) => p['id'] == selectedProjectId,
-                        );
-                        final selectedStaff = _staffList.firstWhere(
-                          (s) => s['id'] == selectedPicId,
-                          orElse: () => {'full_name': 'Staff'},
-                        );
+                        try {
+                          final selectedProj = selectableProjects.firstWhere(
+                            (p) => p['id'] == selectedProjectId,
+                          );
+                          final selectedStaff = _staffList.firstWhere(
+                            (s) => s['id'] == selectedPicId,
+                            orElse: () => {'full_name': 'Staff'},
+                          );
 
-                        final inserted = await _supabase
-                            .from('payments')
-                            .insert({
-                              'payment_ref': refCtrl.text.trim(),
-                              'project_id': selectedProjectId,
-                              'project_ref': selectedProj['project_code'],
-                              'supplier_name': supplier,
-                              'invoice_number': quoteNo,
-                              'description': descCtrl.text.trim(),
-                              'invoice_amount': amount,
-                              'invoice_date':
-                                  DateFormat('yyyy-MM-dd').format(requestDate),
-                              'due_date':
-                                  DateFormat('yyyy-MM-dd').format(dueDate),
-                              'pic_id': selectedPicId,
-                              'pic_name': selectedStaff['full_name'],
-                              'status': 'Pending PO Approval',
-                              'remarks': remarksCtrl.text.trim(),
-                              'required_docs': selectedRequiredDocs.toList(),
-                              'created_by': _userId,
-                            })
-                            .select()
-                            .single();
+                          final inserted = await _supabase
+                              .from('payments')
+                              .insert({
+                                'payment_ref': refCtrl.text.trim(),
+                                'project_id': selectedProjectId,
+                                'project_ref': selectedProj['project_code'],
+                                'supplier_name': supplier,
+                                'invoice_number': quoteNo,
+                                'description': descCtrl.text.trim(),
+                                'invoice_amount': amount,
+                                'invoice_date': DateFormat('yyyy-MM-dd')
+                                    .format(requestDate),
+                                'due_date':
+                                    DateFormat('yyyy-MM-dd').format(dueDate),
+                                'pic_id': selectedPicId,
+                                'pic_name': selectedStaff['full_name'],
+                                'status': 'Pending PO Approval',
+                                'remarks': remarksCtrl.text.trim(),
+                                'required_docs': selectedRequiredDocs.toList(),
+                                'created_by': _userId,
+                              })
+                              .select()
+                              .single();
 
-                        // Upload mandatory Quotation
-                        final Uint8List fileBytes =
-                            await selectedQuotationFile!.readAsBytes();
-                        final String fileName = selectedQuotationFile!.name;
-                        final storagePath =
-                            '${inserted['id']}/${DateTime.now().millisecondsSinceEpoch}_$fileName';
+                          final mandatoryUploads = [
+                            {
+                              'doc_type': 'Quotation',
+                              'file': selectedQuotationFile!
+                            },
+                            {
+                              'doc_type': 'Purchase Requisition (PR)',
+                              'file': selectedPrFile!
+                            },
+                            {
+                              'doc_type': 'Purchase Order (PO)',
+                              'file': selectedPoFile!
+                            },
+                          ];
 
-                        await _supabase.storage
-                            .from('payment-docs')
-                            .uploadBinary(storagePath, fileBytes);
+                          final String recId = inserted['id'].toString();
+                          final String payRef =
+                              inserted['payment_ref'].toString();
+                          final String projCode =
+                              selectedProj['project_code'].toString();
 
-                        final publicUrl = _supabase.storage
-                            .from('payment-docs')
-                            .getPublicUrl(storagePath);
+                          for (final item in mandatoryUploads) {
+                            final XFile docFile = item['file'] as XFile;
+                            final String docType = item['doc_type'] as String;
+                            final Uint8List fileBytes =
+                                await docFile.readAsBytes();
+                            final String fileName = docFile.name;
+                            final String safePrefix =
+                                docType.split(' ').first;
+                            final int ts =
+                                DateTime.now().millisecondsSinceEpoch;
+                            final String storagePath =
+                                '$recId/${ts}_${safePrefix}_$fileName';
 
-                        await _supabase.from('payment_documents').insert({
-                          'payment_id': inserted['id'],
-                          'doc_type': 'Quotation',
-                          'file_name': fileName,
-                          'file_url': publicUrl,
-                          'uploaded_by': _userId,
-                        });
+                            await _supabase.storage
+                                .from('payment-docs')
+                                .uploadBinary(storagePath, fileBytes);
 
-                        await _logAudit(
-                          paymentId: inserted['id'],
-                          actionType: 'PO_REQUESTED',
-                          description:
-                              'Submitted PO request ${inserted['payment_ref']} with Quotation ($fileName) for project ${selectedProj['project_code']} — $supplier (${_currencyFormat.format(amount)})',
-                        );
+                            final publicUrl = _supabase.storage
+                                .from('payment-docs')
+                                .getPublicUrl(storagePath);
 
-                        if (ctx.mounted) Navigator.pop(ctx);
-                        _showSnack(
-                            'PO Request & Quotation submitted! Awaiting Manager approval.');
-                        _fetchInitialData();
-                      } catch (e) {
-                        setDialogState(() => isSaving = false);
-                        _showSnack('Failed to submit request: $e',
-                            isError: true);
-                      }
-                    },
-              child: isSaving
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(
-                          strokeWidth: 2, color: Colors.white),
-                    )
-                  : const Text('Submit PO Request'),
-            ),
-          ],
-        ),
+                            await _supabase.from('payment_documents').insert({
+                              'payment_id': recId,
+                              'doc_type': docType,
+                              'file_name': fileName,
+                              'file_url': publicUrl,
+                              'uploaded_by': _userId,
+                            });
+                          }
+
+                          await _logAudit(
+                            paymentId: recId,
+                            actionType: 'PO_REQUESTED',
+                            description:
+                                'Submitted PO request $payRef with 3 mandatory docs (Quotation, PR, PO) for project $projCode — $supplier (${_currencyFormat.format(amount)})',
+                          );
+
+                          if (ctx.mounted) Navigator.pop(ctx);
+                          _showSnack(
+                              'Request & all 3 documents (Quotation, PR, PO) submitted to Manager!');
+                          _fetchInitialData();
+                        } catch (e) {
+                          setDialogState(() => isSaving = false);
+                          _showSnack('Failed to submit request: $e',
+                              isError: true);
+                        }
+                      },
+                child: isSaving
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(
+                            strokeWidth: 2, color: Colors.white),
+                      )
+                    : const Text('Submit PO Request'),
+              ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -646,7 +746,7 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
                           return DropdownMenuItem<String?>(
                             value: proj['id'] as String,
                             child: Text(
-                              '${proj['project_code']} - ${proj['project_name']}',
+                              '${proj["project_code"]} - ${proj["project_name"]}',
                               overflow: TextOverflow.ellipsis,
                             ),
                           );
@@ -697,7 +797,8 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
                       )
                     : ListView.separated(
                         itemCount: filtered.length,
-                        separatorBuilder: (_, __) => const SizedBox(height: 10),
+                        separatorBuilder: (context, index) =>
+                            const SizedBox(height: 10),
                         itemBuilder: (context, index) {
                           final item = RecordMap.from(filtered[index]);
                           final status =
@@ -784,12 +885,12 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
                                             runSpacing: 4,
                                             children: [
                                               Text(
-                                                  'Ref: ${item['payment_ref']}'),
+                                                  'Ref: ${item["payment_ref"]}'),
                                               Text(
-                                                  'Quote/Inv: ${item['invoice_number']}'),
-                                              Text('Due: ${item['due_date']}'),
+                                                  'Quote/Inv: ${item["invoice_number"]}'),
+                                              Text('Due: ${item["due_date"]}'),
                                               Text(
-                                                  'PIC: ${item['pic_name'] ?? '-'}'),
+                                                  'PIC: ${item["pic_name"] ?? "-"}'),
                                               Text(
                                                 'Docs: ${docs.length}/${reqDocs.length}',
                                                 style: TextStyle(
@@ -855,4 +956,5 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
       ),
     );
   }
+
 }

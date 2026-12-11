@@ -1,6 +1,5 @@
-import 'dart:typed_data';
 import 'package:file_selector/file_selector.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -43,6 +42,7 @@ class _PaymentDetailDialogState extends State<PaymentDetailDialog> {
 
   final List<String> _docTypes = [
     'Quotation',
+    'Purchase Requisition (PR)',
     'Purchase Order (PO)',
     'Delivery Order (DO)',
     'Invoice',
@@ -1006,7 +1006,7 @@ class _PaymentDetailDialogState extends State<PaymentDetailDialog> {
                   children: [
                     Expanded(
                       child: DropdownButtonFormField<String>(
-                        value: _selectedDocType,
+                        initialValue: _selectedDocType,
                         decoration: const InputDecoration(
                           labelText: 'Document Type',
                           border: OutlineInputBorder(),
@@ -1086,7 +1086,7 @@ class _PaymentDetailDialogState extends State<PaymentDetailDialog> {
                   child: ListView.separated(
                     shrinkWrap: true,
                     itemCount: _auditLogs.length,
-                    separatorBuilder: (_, __) => const Divider(height: 1),
+                    separatorBuilder: (_, _) => const Divider(height: 1),
                     itemBuilder: (ctx, i) {
                       final log = _auditLogs[i];
                       return ListTile(

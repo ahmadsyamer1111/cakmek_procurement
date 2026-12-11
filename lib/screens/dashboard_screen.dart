@@ -1,4 +1,4 @@
-import 'dart:math' as math;
+﻿import 'dart:math' as math;
 import 'dart:typed_data';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
@@ -23,22 +23,20 @@ class _DashboardScreenState extends State<DashboardScreen> {
   List<RecordMap> _accessibleProjects = [];
   List<RecordMap> _allPayments = [];
   String? _selectedProjectId;
-  String _quickFilter =
-      'all'; // 'all', 'urgent', 'pending_po', 'pending_pv', 'pending_verify'
+  String _quickFilter = 'all';
   bool _isLoading = true;
 
-  // Calendar State
   late DateTime _focusedMonth;
   late DateTime _selectedDay;
 
   static const List<Color> _projectPalette = [
-    Color(0xFF1E3A8A), // Deep Blue
-    Color(0xFF0D9488), // Teal
-    Color(0xFFD97706), // Amber Orange
-    Color(0xFF7C3AED), // Purple
-    Color(0xFF0284C7), // Sky Blue
-    Color(0xFFDB2777), // Magenta
-    Color(0xFF16A34A), // Green
+    Color(0xFF1E3A8A),
+    Color(0xFF0D9488),
+    Color(0xFFD97706),
+    Color(0xFF7C3AED),
+    Color(0xFF0284C7),
+    Color(0xFFDB2777),
+    Color(0xFF16A34A),
   ];
 
   String get _userRole =>
@@ -227,7 +225,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
       }
     }
 
-    // Active watchlist items based on quick filter
     final watchlist = filtered.where((p) {
       if (_isCompletedOrRejected(p)) return false;
       final status = (p['status'] ?? '').toString();
@@ -255,7 +252,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // 1. HEADER & PROJECT FILTER
           Wrap(
             spacing: 16,
             runSpacing: 12,
@@ -338,8 +334,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
             ],
           ),
           const SizedBox(height: 14),
-
-          // 2. ROLE-BASED QUICK SHORTCUTS BAR
           _buildQuickShortcutsBar(
             pendingPoCount: pendingPoCount,
             pendingPvCount: pendingPvCount,
@@ -347,12 +341,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
             urgentDeadlineCount: urgentDeadlineCount,
           ),
           const SizedBox(height: 16),
-
-          // 3. SMART REMINDER BANNER (OVERDUE & DUE SOON)
           _buildReminderBanner(overdueItems, dueSoonItems, projectsById),
           const SizedBox(height: 18),
-
-          // 4. PROJECT BUDGET & PROGRESS WHEELS
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
@@ -395,7 +385,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
               child: ListView.separated(
                 scrollDirection: Axis.horizontal,
                 itemCount: _accessibleProjects.length,
-                separatorBuilder: (_, __) => const SizedBox(width: 12),
+                separatorBuilder: (context, index) => const SizedBox(width: 12),
                 itemBuilder: (context, index) {
                   final proj = _accessibleProjects[index];
                   final projId = proj['id'].toString();
@@ -421,8 +411,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
               ),
             ),
           const SizedBox(height: 18),
-
-          // 5. KPI SUMMARY CARDS
           LayoutBuilder(
             builder: (context, constraints) {
               final cardWidth = constraints.maxWidth > 900
@@ -472,16 +460,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
             },
           ),
           const SizedBox(height: 22),
-
-          // 6. COLOR-CODED PROJECT PAYMENT CALENDAR
           _buildProjectCalendar(
             payments: filtered,
             projectsById: projectsById,
             projectColors: projectColors,
           ),
           const SizedBox(height: 22),
-
-          // 7. ACTIVE ACTION & DEADLINE WATCHLIST
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
@@ -528,7 +512,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
               shrinkWrap: true,
               physics: const NeverScrollableScrollPhysics(),
               itemCount: watchlist.length,
-              separatorBuilder: (_, __) => const SizedBox(height: 8),
+              separatorBuilder: (context, index) => const SizedBox(height: 8),
               itemBuilder: (context, index) {
                 final item = watchlist[index];
                 final overdue = _isOverdue(item);
@@ -647,9 +631,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
-  // =========================================================================
-  // WIDGET 1: QUICK SHORTCUTS BAR BY ROLE
-  // =========================================================================
   Widget _buildQuickShortcutsBar({
     required int pendingPoCount,
     required int pendingPvCount,
@@ -717,9 +698,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
-  // =========================================================================
-  // WIDGET 2: OVERDUE & DUE SOON ALERT BANNER
-  // =========================================================================
   Widget _buildReminderBanner(
     List<RecordMap> overdueItems,
     List<RecordMap> dueSoonItems,
@@ -869,9 +847,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
-  // =========================================================================
-  // WIDGET 3: PROJECT BUDGET / PROGRESS DONUT WHEEL CARD
-  // =========================================================================
   Widget _buildBudgetWheelCard({
     required RecordMap proj,
     required List<RecordMap> projPayments,
@@ -919,8 +894,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         width: 285,
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
-          color:
-              isSelected ? projColor.withValues(alpha: 0.06) : Colors.white,
+          color: isSelected ? projColor.withValues(alpha: 0.06) : Colors.white,
           borderRadius: BorderRadius.circular(12),
           border: Border.all(
             color: isSelected ? projColor : Colors.grey.shade300,
@@ -1038,9 +1012,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
-  // =========================================================================
-  // WIDGET 4: COLOR-CODED PROJECT PAYMENT CALENDAR
-  // =========================================================================
   Widget _buildProjectCalendar({
     required List<RecordMap> payments,
     required Map<String, RecordMap> projectsById,
@@ -1290,9 +1261,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
-  // =========================================================================
-  // QUICK ACTION DIALOGS (SHORTCUT MODALS)
-  // =========================================================================
   void _showPaymentQuickSummary(RecordMap item, RecordMap? proj) {
     final amt = (item['invoice_amount'] as num?)?.toDouble() ?? 0.0;
     showDialog(
@@ -1431,247 +1399,337 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
 
     XFile? selectedQuotationFile;
+    XFile? selectedPrFile;
+    XFile? selectedPoFile;
     bool isSubmitting = false;
 
     showDialog(
       context: context,
       barrierDismissible: false,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => AlertDialog(
-          title: const Text('Quick PO Request'),
-          content: SizedBox(
-            width: 440,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  DropdownButtonFormField<String>(
-                    value: selectedProjId,
-                    decoration: const InputDecoration(
-                      labelText: 'Select Project *',
-                      border: OutlineInputBorder(),
-                    ),
-                    items: _accessibleProjects.map((p) {
-                      return DropdownMenuItem<String>(
-                        value: p['id'].toString(),
-                        child:
-                            Text('${p['project_code']} - ${p['project_name']}'),
-                      );
-                    }).toList(),
-                    onChanged: (v) {
-                      if (v != null) setDialogState(() => selectedProjId = v);
-                    },
+        builder: (ctx, setDialogState) {
+          final attachedCount = [
+            selectedQuotationFile,
+            selectedPrFile,
+            selectedPoFile,
+          ].where((f) => f != null).length;
+
+          final allThreeDocsAttached = attachedCount == 3;
+
+          Widget buildDocUploadTile({
+            required String label,
+            required XFile? file,
+            required ValueChanged<XFile> onPicked,
+          }) {
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: OutlinedButton.icon(
+                onPressed: isSubmitting
+                    ? null
+                    : () async {
+                        const typeGroup = XTypeGroup(
+                          label: 'Documents & Images',
+                          extensions: ['pdf', 'png', 'jpg', 'jpeg'],
+                        );
+                        final picked =
+                            await openFile(acceptedTypeGroups: [typeGroup]);
+                        if (picked != null) {
+                          setDialogState(() => onPicked(picked));
+                        }
+                      },
+                icon: Icon(
+                  file != null ? Icons.check_circle : Icons.upload_file,
+                  color: file != null
+                      ? Colors.green.shade700
+                      : const Color(0xFF1E3A8A),
+                ),
+                label: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    file != null
+                        ? '$label: ${file.name}'
+                        : 'Upload $label (PDF / Image) *',
+                    overflow: TextOverflow.ellipsis,
                   ),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: supplierCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Supplier Name *',
-                      border: OutlineInputBorder(),
-                    ),
+                ),
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size(double.infinity, 44),
+                  alignment: Alignment.centerLeft,
+                  side: BorderSide(
+                    color: file != null
+                        ? Colors.green.shade600
+                        : Colors.grey.shade400,
                   ),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: quoteNoCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Quotation / Ref No. *',
-                      border: OutlineInputBorder(),
+                ),
+              ),
+            );
+          }
+
+          return AlertDialog(
+            title: const Text('Quick PO Request'),
+            content: SizedBox(
+              width: 460,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    DropdownButtonFormField<String>(
+                      value: selectedProjId,
+                      decoration: const InputDecoration(
+                        labelText: 'Select Project *',
+                        border: OutlineInputBorder(),
+                      ),
+                      items: _accessibleProjects.map((p) {
+                        return DropdownMenuItem<String>(
+                          value: p['id'].toString(),
+                          child: Text(
+                              '${p['project_code']} - ${p['project_name']}'),
+                        );
+                      }).toList(),
+                      onChanged: (v) {
+                        if (v != null) setDialogState(() => selectedProjId = v);
+                      },
                     ),
-                  ),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: amountCtrl,
-                    keyboardType:
-                        const TextInputType.numberWithOptions(decimal: true),
-                    decoration: const InputDecoration(
-                      labelText: 'Requested Amount (RM) *',
-                      border: OutlineInputBorder(),
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: dueDateCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Payment Due Date (YYYY-MM-DD) *',
-                      border: OutlineInputBorder(),
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  const Text(
-                    'Mandatory Quotation Attachment *',
-                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
-                  ),
-                  const SizedBox(height: 6),
-                  OutlinedButton.icon(
-                    onPressed: isSubmitting
-                        ? null
-                        : () async {
-                            const typeGroup = XTypeGroup(
-                              label: 'Quotation Documents',
-                              extensions: ['pdf', 'png', 'jpg', 'jpeg'],
-                            );
-                            final file = await openFile(
-                                acceptedTypeGroups: [typeGroup]);
-                            if (file != null) {
-                              setDialogState(
-                                  () => selectedQuotationFile = file);
-                            }
-                          },
-                    icon: Icon(
-                      selectedQuotationFile != null
-                          ? Icons.check_circle
-                          : Icons.upload_file,
-                      color: selectedQuotationFile != null
-                          ? Colors.green.shade700
-                          : const Color(0xFF1E3A8A),
-                    ),
-                    label: Text(
-                      selectedQuotationFile != null
-                          ? 'Attached: ${selectedQuotationFile!.name}'
-                          : 'Upload Quotation (PDF / Image) *',
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    style: OutlinedButton.styleFrom(
-                      minimumSize: const Size(double.infinity, 44),
-                      side: BorderSide(
-                        color: selectedQuotationFile != null
-                            ? Colors.green.shade600
-                            : Colors.grey.shade400,
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: supplierCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Supplier Name *',
+                        border: OutlineInputBorder(),
                       ),
                     ),
-                  ),
-                ],
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: quoteNoCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Quotation / Ref No. *',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: amountCtrl,
+                      keyboardType:
+                          const TextInputType.numberWithOptions(decimal: true),
+                      decoration: const InputDecoration(
+                        labelText: 'Requested Amount (RM) *',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: dueDateCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Payment Due Date (YYYY-MM-DD) *',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text(
+                          'Mandatory Documents (3 Required) *',
+                          style: TextStyle(
+                              fontWeight: FontWeight.bold, fontSize: 13),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: allThreeDocsAttached
+                                ? Colors.green.shade100
+                                : Colors.orange.shade100,
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Text(
+                            '$attachedCount / 3 Attached',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold,
+                              color: allThreeDocsAttached
+                                  ? Colors.green.shade900
+                                  : Colors.orange.shade900,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    buildDocUploadTile(
+                      label: '1. Quotation',
+                      file: selectedQuotationFile,
+                      onPicked: (f) => selectedQuotationFile = f,
+                    ),
+                    buildDocUploadTile(
+                      label: '2. Purchase Requisition (PR)',
+                      file: selectedPrFile,
+                      onPicked: (f) => selectedPrFile = f,
+                    ),
+                    buildDocUploadTile(
+                      label: '3. Purchase Order (PO)',
+                      file: selectedPoFile,
+                      onPicked: (f) => selectedPoFile = f,
+                    ),
+                  ],
+                ),
               ),
             ),
-          ),
-          actions: [
-            TextButton(
-                onPressed: isSubmitting ? null : () => Navigator.pop(ctx),
-                child: const Text('Cancel')),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF1E3A8A),
-                foregroundColor: Colors.white,
-              ),
-              onPressed: (isSubmitting || selectedQuotationFile == null)
-                  ? null
-                  : () async {
-                      final supplier = supplierCtrl.text.trim();
-                      final amount = double.tryParse(amountCtrl.text.trim());
-                      if (supplier.isEmpty || amount == null) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text(
-                                'Please enter Supplier Name and valid Amount.'),
-                            backgroundColor: Colors.red,
-                          ),
-                        );
-                        return;
-                      }
-
-                      setDialogState(() => isSubmitting = true);
-                      try {
-                        final selectedProj = _accessibleProjects.firstWhere(
-                          (p) => p['id'].toString() == selectedProjId,
-                        );
-                        final ref =
-                            'REQ-${DateTime.now().millisecondsSinceEpoch.toString().substring(7)}';
-
-                        final inserted = await _supabase
-                            .from('payments')
-                            .insert({
-                              'project_id': selectedProjId,
-                              'project_ref': selectedProj['project_code'],
-                              'pic_id': _userId,
-                              'pic_name': _userName,
-                              'supplier_name': supplier,
-                              'invoice_number': quoteNoCtrl.text.trim().isEmpty
-                                  ? ref
-                                  : quoteNoCtrl.text.trim(),
-                              'invoice_date': DateFormat('yyyy-MM-dd')
-                                  .format(DateTime.now()),
-                              'payment_ref': ref,
-                              'invoice_amount': amount,
-                              'due_date': dueDateCtrl.text.trim(),
-                              'status': 'Pending PO Approval',
-                              'required_docs': [
-                                'Quotation',
-                                'Delivery Order (DO)',
-                                'Invoice',
-                                'Proof of Payment',
-                              ],
-                              'created_by': _userId,
-                            })
-                            .select()
-                            .single();
-
-                        // Upload mandatory Quotation file
-                        final Uint8List fileBytes =
-                            await selectedQuotationFile!.readAsBytes();
-                        final String fileName = selectedQuotationFile!.name;
-                        final storagePath =
-                            '${inserted['id']}/${DateTime.now().millisecondsSinceEpoch}_$fileName';
-
-                        await _supabase.storage
-                            .from('payment-docs')
-                            .uploadBinary(storagePath, fileBytes);
-
-                        final publicUrl = _supabase.storage
-                            .from('payment-docs')
-                            .getPublicUrl(storagePath);
-
-                        await _supabase.from('payment_documents').insert({
-                          'payment_id': inserted['id'],
-                          'doc_type': 'Quotation',
-                          'file_name': fileName,
-                          'file_url': publicUrl,
-                          'uploaded_by': _userId,
-                        });
-
-                        await _supabase.from('audit_logs').insert({
-                          'payment_id': inserted['id'],
-                          'action_type': 'PO_REQUESTED',
-                          'description':
-                              'PIC ($_userName) submitted quick PO request $ref with Quotation ($fileName) — $supplier (${_currencyFormat.format(amount)})',
-                          'performed_by': _userId,
-                          'performed_by_name': _userName,
-                        });
-
-                        if (ctx.mounted) Navigator.pop(ctx);
-                        if (mounted) {
+            actions: [
+              TextButton(
+                  onPressed: isSubmitting ? null : () => Navigator.pop(ctx),
+                  child: const Text('Cancel')),
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF1E3A8A),
+                  foregroundColor: Colors.white,
+                ),
+                onPressed: (isSubmitting || !allThreeDocsAttached)
+                    ? null
+                    : () async {
+                        final supplier = supplierCtrl.text.trim();
+                        final amount = double.tryParse(amountCtrl.text.trim());
+                        if (supplier.isEmpty || amount == null) {
                           ScaffoldMessenger.of(context).showSnackBar(
                             const SnackBar(
                               content: Text(
-                                  'PO Request & Quotation submitted to Manager!'),
-                              backgroundColor: Colors.green,
-                            ),
-                          );
-                        }
-                        _loadDashboardData();
-                      } catch (e) {
-                        setDialogState(() => isSubmitting = false);
-                        if (mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text('Failed to submit request: $e'),
+                                  'Please enter Supplier Name and valid Amount.'),
                               backgroundColor: Colors.red,
                             ),
                           );
+                          return;
                         }
-                      }
-                    },
-              child: isSubmitting
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(
-                          strokeWidth: 2, color: Colors.white),
-                    )
-                  : const Text('Submit to Manager'),
-            ),
-          ],
-        ),
+
+                        setDialogState(() => isSubmitting = true);
+                        try {
+                          final selectedProj = _accessibleProjects.firstWhere(
+                            (p) => p['id'].toString() == selectedProjId,
+                          );
+                          final ref =
+                              'REQ-${DateTime.now().millisecondsSinceEpoch.toString().substring(7)}';
+
+                          final inserted = await _supabase
+                              .from('payments')
+                              .insert({
+                                'project_id': selectedProjId,
+                                'project_ref': selectedProj['project_code'],
+                                'pic_id': _userId,
+                                'pic_name': _userName,
+                                'supplier_name': supplier,
+                                'invoice_number':
+                                    quoteNoCtrl.text.trim().isEmpty
+                                        ? ref
+                                        : quoteNoCtrl.text.trim(),
+                                'invoice_date': DateFormat('yyyy-MM-dd')
+                                    .format(DateTime.now()),
+                                'payment_ref': ref,
+                                'invoice_amount': amount,
+                                'due_date': dueDateCtrl.text.trim(),
+                                'status': 'Pending PO Approval',
+                                'required_docs': [
+                                  'Quotation',
+                                  'Purchase Requisition (PR)',
+                                  'Purchase Order (PO)',
+                                  'Delivery Order (DO)',
+                                  'Invoice',
+                                  'Proof of Payment',
+                                ],
+                                'created_by': _userId,
+                              })
+                              .select()
+                              .single();
+
+                          final mandatoryUploads = [
+                            {
+                              'doc_type': 'Quotation',
+                              'file': selectedQuotationFile!
+                            },
+                            {
+                              'doc_type': 'Purchase Requisition (PR)',
+                              'file': selectedPrFile!
+                            },
+                            {
+                              'doc_type': 'Purchase Order (PO)',
+                              'file': selectedPoFile!
+                            },
+                          ];
+
+                          final String recId = inserted['id'].toString();
+                          for (final item in mandatoryUploads) {
+                            final XFile docFile = item['file'] as XFile;
+                            final String docType = item['doc_type'] as String;
+                            final Uint8List fileBytes =
+                                await docFile.readAsBytes();
+                            final String fileName = docFile.name;
+                            final String safePrefix =
+                                docType.split(' ').first;
+                            final int ts =
+                                DateTime.now().millisecondsSinceEpoch;
+                            final String storagePath =
+                                '$recId/${ts}_${safePrefix}_$fileName';
+
+                            await _supabase.storage
+                                .from('payment-docs')
+                                .uploadBinary(storagePath, fileBytes);
+
+                            final publicUrl = _supabase.storage
+                                .from('payment-docs')
+                                .getPublicUrl(storagePath);
+
+                            await _supabase.from('payment_documents').insert({
+                              'payment_id': recId,
+                              'doc_type': docType,
+                              'file_name': fileName,
+                              'file_url': publicUrl,
+                              'uploaded_by': _userId,
+                            });
+                          }
+
+                          await _supabase.from('audit_logs').insert({
+                            'payment_id': recId,
+                            'action_type': 'PO_REQUESTED',
+                            'description':
+                                'PIC ($_userName) submitted quick PO request $ref with 3 mandatory docs (Quotation, PR, PO) — $supplier (${_currencyFormat.format(amount)})',
+                            'performed_by': _userId,
+                            'performed_by_name': _userName,
+                          });
+
+                          if (ctx.mounted) Navigator.pop(ctx);
+                          if (mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text(
+                                    'Request & all 3 documents (Quotation, PR, PO) submitted to Manager!'),
+                                backgroundColor: Colors.green,
+                              ),
+                            );
+                          }
+                          _loadDashboardData();
+                        } catch (e) {
+                          setDialogState(() => isSubmitting = false);
+                          if (mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text('Failed to submit request: $e'),
+                                backgroundColor: Colors.red,
+                              ),
+                            );
+                          }
+                        }
+                      },
+                child: isSubmitting
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(
+                            strokeWidth: 2, color: Colors.white),
+                      )
+                    : const Text('Submit to Manager'),
+              ),
+            ],
+          );
+        },
       ),
     );
   }
