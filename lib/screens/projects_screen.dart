@@ -14,7 +14,6 @@ class ProjectsScreen extends StatefulWidget {
 
 class _ProjectsScreenState extends State<ProjectsScreen> {
   final _supabase = Supabase.instance.client;
-  final _currencyFormat = NumberFormat.currency(locale: 'en_MY', symbol: 'RM ');
 
   List<RecordMap> _projects = [];
   List<RecordMap> _picStaffList = [];
@@ -87,15 +86,14 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     final defaultCode = isEdit
         ? (existingProject['project_code'] ?? '').toString()
         : await CodeGenerator.nextProjectCode();
+
     if (!mounted) return;
 
     final codeCtrl = TextEditingController(text: defaultCode);
-    final nameCtrl = TextEditingController(
-      text: (existingProject?['project_name'] ?? '').toString(),
-    );
-    final clientCtrl = TextEditingController(
-      text: (existingProject?['client_name'] ?? '').toString(),
-    );
+    final nameCtrl =
+        TextEditingController(text: existingProject?['project_name'] ?? '');
+    final clientCtrl =
+        TextEditingController(text: existingProject?['client_name'] ?? '');
     final budgetCtrl = TextEditingController(
       text: existingProject != null
           ? (existingProject['budget'] ?? 0).toString()
@@ -111,12 +109,14 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
             DateTime.now().add(const Duration(days: 60)))
         : DateTime.now().add(const Duration(days: 60));
 
+    final validStatuses = ['Active', 'On Hold', 'Completed'];
     String status = (existingProject?['status'] ?? 'Active').toString();
+    if (!validStatuses.contains(status)) status = 'Active';
+
     final Set<String> selectedPicIds = Set<String>.from(
       (existingProject?['assigned_pic_ids'] ?? []).map((e) => e.toString()),
     );
     bool isSaving = false;
-    String? dialogError;
 
     showDialog(
       context: context,
@@ -124,63 +124,39 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) => AlertDialog(
           title: Text(
-              isEdit ? 'Edit Project & PIC Assignment' : 'Create New Project'),
+            isEdit ? 'Edit Project & PIC Assignment' : 'Create New Project',
+          ),
           content: SizedBox(
-            width: 540,
+            width: 520,
             child: SingleChildScrollView(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  if (dialogError != null)
-                    Container(
-                      width: double.infinity,
-                      margin: const EdgeInsets.only(bottom: 12),
-                      padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(
-                        color: Colors.red.shade50,
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: Colors.red.shade300),
-                      ),
-                      child: Text(
-                        dialogError!,
-                        style:
-                            TextStyle(color: Colors.red.shade900, fontSize: 12),
-                      ),
-                    ),
                   Row(
                     children: [
                       Expanded(
-                        flex: 2,
                         child: TextField(
                           controller: codeCtrl,
-                          readOnly: !isEdit,
-                          decoration: InputDecoration(
-                            labelText: isEdit
-                                ? 'Project Code *'
-                                : 'Project Code (Auto) *',
-                            border: const OutlineInputBorder(),
+                          decoration: const InputDecoration(
+                            labelText: 'Project Code *',
+                            border: OutlineInputBorder(),
                           ),
                         ),
                       ),
                       const SizedBox(width: 12),
                       Expanded(
-                        flex: 2,
                         child: DropdownButtonFormField<String>(
-                          key: ValueKey(status),
-                          initialValue: status,
+                          value: status,
+                          isExpanded: true,
                           decoration: const InputDecoration(
                             labelText: 'Status',
                             border: OutlineInputBorder(),
                           ),
-                          items: const [
-                            DropdownMenuItem(
-                                value: 'Active', child: Text('Active')),
-                            DropdownMenuItem(
-                                value: 'On Hold', child: Text('On Hold')),
-                            DropdownMenuItem(
-                                value: 'Completed', child: Text('Completed')),
-                          ],
+                          items: validStatuses
+                              .map((s) =>
+                                  DropdownMenuItem(value: s, child: Text(s)))
+                              .toList(),
                           onChanged: (val) {
                             if (val != null) setDialogState(() => status = val);
                           },
@@ -231,6 +207,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                           icon: const Icon(Icons.play_arrow, size: 16),
                           label: Text(
                             'Start: ${DateFormat('dd MMM yyyy').format(startDate)}',
+                            overflow: TextOverflow.ellipsis,
                           ),
                           onPressed: () async {
                             final picked = await showDatePicker(
@@ -252,6 +229,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                               size: 16, color: Colors.red),
                           label: Text(
                             'Deadline: ${DateFormat('dd MMM yyyy').format(endDate)}',
+                            overflow: TextOverflow.ellipsis,
                           ),
                           onPressed: () async {
                             final picked = await showDatePicker(
@@ -270,7 +248,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                   ),
                   const SizedBox(height: 16),
                   const Text(
-                    'Assign Authorized PICs (Only selected PICs can request POs for this project):',
+                    'Assign Authorized PICs:',
                     style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
                   ),
                   const SizedBox(height: 8),
@@ -324,37 +302,33 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
               onPressed: isSaving
                   ? null
                   : () async {
+                      final code = codeCtrl.text.trim();
                       final name = nameCtrl.text.trim();
                       final budget = double.tryParse(budgetCtrl.text.trim());
 
-                      if (name.isEmpty || budget == null || budget <= 0) {
-                        setDialogState(() => dialogError =
-                            'Please enter Project Name and a valid Budget (> 0).');
+                      if (code.isEmpty || name.isEmpty || budget == null) {
+                        _showSnack(
+                          'Please enter Project Code, Project Name, and valid Budget.',
+                          isError: true,
+                        );
                         return;
                       }
 
-                      setDialogState(() {
-                        isSaving = true;
-                        dialogError = null;
-                      });
+                      setDialogState(() => isSaving = true);
+
+                      final payload = <String, dynamic>{
+                        'project_code': code,
+                        'project_name': name,
+                        'client_name': clientCtrl.text.trim(),
+                        'budget': budget,
+                        'start_date':
+                            DateFormat('yyyy-MM-dd').format(startDate),
+                        'end_date': DateFormat('yyyy-MM-dd').format(endDate),
+                        'assigned_pic_ids': selectedPicIds.toList(),
+                        'status': status,
+                      };
 
                       try {
-                        final finalCode = isEdit
-                            ? codeCtrl.text.trim()
-                            : await CodeGenerator.nextProjectCode();
-
-                        final payload = <String, dynamic>{
-                          'project_code': finalCode,
-                          'project_name': name,
-                          'client_name': clientCtrl.text.trim(),
-                          'budget': budget,
-                          'start_date':
-                              DateFormat('yyyy-MM-dd').format(startDate),
-                          'end_date': DateFormat('yyyy-MM-dd').format(endDate),
-                          'assigned_pic_ids': selectedPicIds.toList(),
-                          'status': status,
-                        };
-
                         if (isEdit) {
                           await _supabase
                               .from('projects')
@@ -367,14 +341,12 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
 
                         if (ctx.mounted) Navigator.pop(ctx);
                         _showSnack(isEdit
-                            ? 'Project $finalCode updated successfully!'
-                            : 'New project $finalCode created!');
+                            ? 'Project updated successfully!'
+                            : 'New project created!');
                         _fetchData();
                       } catch (e) {
-                        setDialogState(() {
-                          isSaving = false;
-                          dialogError = 'Error saving project: $e';
-                        });
+                        setDialogState(() => isSaving = false);
+                        _showSnack('Error saving project: $e', isError: true);
                       }
                     },
               child: isSaving
@@ -382,7 +354,9 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                       width: 18,
                       height: 18,
                       child: CircularProgressIndicator(
-                          strokeWidth: 2, color: Colors.white),
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
                     )
                   : Text(isEdit ? 'Update Project' : 'Save Project'),
             ),
@@ -393,11 +367,8 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
   }
 
   Widget _buildDeadlineBadge(String? endDateStr, String status) {
-    if (status == 'Completed') {
-      return _pill('Completed', Colors.green.shade700);
-    }
+    if (status == 'Completed') return _pill('Completed', Colors.green.shade700);
     if (endDateStr == null) return const SizedBox.shrink();
-
     final deadline = DateTime.tryParse(endDateStr);
     if (deadline == null) return const SizedBox.shrink();
 
@@ -405,13 +376,9 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     final today = DateTime(now.year, now.month, now.day);
     final diff = deadline.difference(today).inDays;
 
-    if (diff < 0) {
-      return _pill('Overdue by ${diff.abs()}d', Colors.red.shade700);
-    } else if (diff <= 7) {
-      return _pill('Due in ${diff}d', Colors.orange.shade800);
-    } else {
-      return _pill('$diff days left', Colors.blue.shade700);
-    }
+    if (diff < 0) return _pill('Overdue ${diff.abs()}d', Colors.red.shade700);
+    if (diff <= 7) return _pill('Due in ${diff}d', Colors.orange.shade800);
+    return _pill('$diff days left', Colors.blue.shade700);
   }
 
   Widget _pill(String label, Color color) {
@@ -432,14 +399,13 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
 
   String _resolvePicNames(List<dynamic> picIds) {
     if (picIds.isEmpty) return 'No PIC assigned';
-    final names = picIds.map((id) {
+    return picIds.map((id) {
       final match = _picStaffList.firstWhere(
         (s) => s['id'].toString() == id.toString(),
-        orElse: () => {'full_name': 'Unknown PIC'},
+        orElse: () => {'full_name': 'Assigned PIC'},
       );
-      return (match['full_name'] ?? 'Unknown PIC').toString();
-    }).toList();
-    return names.join(', ');
+      return (match['full_name'] ?? 'PIC').toString();
+    }).join(', ');
   }
 
   @override
@@ -449,29 +415,29 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          Wrap(
+            spacing: 12,
+            runSpacing: 12,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      'Projects & PIC Assignment',
-                      style:
-                          TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
-                    ),
-                    Text(
-                      _canManageProjects
-                          ? 'Manage project budgets, deadlines, and authorized PIC access.'
-                          : 'Projects assigned to you. Only assigned projects can be used for PO requests.',
-                      style:
-                          TextStyle(color: Colors.grey.shade600, fontSize: 13),
-                    ),
-                  ],
-                ),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Projects & PIC Assignment',
+                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+                  ),
+                  Text(
+                    _canManageProjects
+                        ? 'Manage project budgets, deadlines, and authorized PIC access.'
+                        : 'Projects assigned to you. Only assigned projects can be used for PO requests.',
+                    style: TextStyle(color: Colors.grey.shade600, fontSize: 13),
+                  ),
+                ],
               ),
               Row(
+                mainAxisSize: MainAxisSize.min,
                 children: [
                   if (_canManageProjects)
                     ElevatedButton.icon(
@@ -482,7 +448,9 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                         backgroundColor: const Color(0xFF1E3A8A),
                         foregroundColor: Colors.white,
                         padding: const EdgeInsets.symmetric(
-                            horizontal: 18, vertical: 14),
+                          horizontal: 18,
+                          vertical: 14,
+                        ),
                       ),
                     ),
                   const SizedBox(width: 8),
@@ -504,7 +472,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                         child: Text(
                           _canManageProjects
                               ? 'No projects created yet. Click "New Project" to start.'
-                              : 'No projects have been assigned to you yet. Contact Accountant or Manager.',
+                              : 'No projects assigned to you yet. Contact Accountant or Manager.',
                           style:
                               const TextStyle(color: Colors.grey, fontSize: 15),
                         ),
@@ -516,8 +484,8 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                           final proj = _projects[index];
                           final budget =
                               (proj['budget'] as num?)?.toDouble() ?? 0.0;
-                          final assignedIds =
-                              List<dynamic>.from(proj['assigned_pic_ids'] ?? []);
+                          final assignedIds = List<dynamic>.from(
+                              proj['assigned_pic_ids'] ?? []);
 
                           return Card(
                             elevation: 1.5,
@@ -542,8 +510,9 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                                             Container(
                                               padding:
                                                   const EdgeInsets.symmetric(
-                                                      horizontal: 8,
-                                                      vertical: 3),
+                                                horizontal: 8,
+                                                vertical: 3,
+                                              ),
                                               decoration: BoxDecoration(
                                                 color: const Color(0xFF1E3A8A)
                                                     .withValues(alpha: 0.1),
@@ -583,11 +552,12 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                                             Text(
                                               'Client: ${(proj['client_name'] ?? '').toString().isNotEmpty ? proj['client_name'] : '-'}',
                                               style: TextStyle(
-                                                  color: Colors.grey.shade700,
-                                                  fontSize: 13),
+                                                color: Colors.grey.shade700,
+                                                fontSize: 13,
+                                              ),
                                             ),
                                             Text(
-                                              'Budget: ${_currencyFormat.format(budget)}',
+                                              'Budget: ${formatRm(budget)}',
                                               style: const TextStyle(
                                                 fontWeight: FontWeight.w600,
                                                 fontSize: 13,
@@ -606,8 +576,11 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                                         const SizedBox(height: 6),
                                         Row(
                                           children: [
-                                            const Icon(Icons.engineering,
-                                                size: 15, color: Colors.grey),
+                                            const Icon(
+                                              Icons.engineering,
+                                              size: 15,
+                                              color: Colors.grey,
+                                            ),
                                             const SizedBox(width: 6),
                                             Expanded(
                                               child: Text(
@@ -628,7 +601,8 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                                       tooltip: 'Edit Project & Assign PICs',
                                       icon: const Icon(Icons.edit_outlined),
                                       onPressed: () => _openProjectDialog(
-                                          existingProject: proj),
+                                        existingProject: proj,
+                                      ),
                                     ),
                                 ],
                               ),

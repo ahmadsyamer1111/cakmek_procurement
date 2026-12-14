@@ -1,11 +1,12 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../utils/code_generator.dart';
 import 'dashboard_screen.dart';
-import 'projects_screen.dart';
 import 'payments_screen.dart';
+import 'projects_screen.dart';
 
 class HomeScreen extends StatefulWidget {
-  final Map<String, dynamic> currentUserProfile;
+  final RecordMap currentUserProfile;
 
   const HomeScreen({super.key, required this.currentUserProfile});
 
@@ -22,20 +23,14 @@ class _HomeScreenState extends State<HomeScreen> {
   bool get _isManager => _role == 'manager' || _role == 'boss';
 
   Color _getRoleBadgeColor() {
-    if (_isManager) {
-      return Colors.purple.shade700;
-    } else if (_role == 'accountant') {
-      return Colors.teal.shade700;
-    }
+    if (_isManager) return Colors.purple.shade700;
+    if (_role == 'accountant') return Colors.teal.shade700;
     return Colors.blue.shade700;
   }
 
   String _getRoleDisplayLabel() {
-    if (_isManager) {
-      return 'MANAGER / APPROVER';
-    } else if (_role == 'accountant') {
-      return 'ACCOUNTANT / CONTROL';
-    }
+    if (_isManager) return 'MANAGER / APPROVER';
+    if (_role == 'accountant') return 'ACCOUNTANT / CONTROL';
     return 'PIC / PROJECT STAFF';
   }
 
@@ -61,16 +56,16 @@ class _HomeScreenState extends State<HomeScreen> {
         elevation: 2,
         title: Row(
           children: [
-            const Icon(Icons.verified_user_outlined, size: 24),
-            const SizedBox(width: 10),
+            const Icon(Icons.construction, size: 22),
+            const SizedBox(width: 8),
             const Flexible(
               child: Text(
-                'Procurement & Expense Control',
+                'Hamza — Procurement & Expense Control',
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
+                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17),
               ),
             ),
-            const SizedBox(width: 14),
+            const SizedBox(width: 12),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
               decoration: BoxDecoration(
@@ -90,18 +85,19 @@ class _HomeScreenState extends State<HomeScreen> {
           ],
         ),
         actions: [
-          Center(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: Text(
-                widget.currentUserProfile['full_name'] ?? 'User',
-                style: const TextStyle(
-                  fontWeight: FontWeight.w600,
-                  fontSize: 14,
+          if (isWideScreen)
+            Center(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: Text(
+                  (widget.currentUserProfile['full_name'] ?? 'User').toString(),
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w600,
+                    fontSize: 14,
+                  ),
                 ),
               ),
             ),
-          ),
           IconButton(
             tooltip: 'Sign Out',
             onPressed: _signOut,

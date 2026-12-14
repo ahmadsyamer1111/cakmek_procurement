@@ -16,47 +16,62 @@ class _AuthScreenState extends State<AuthScreen> {
 
   bool _isLogin = true;
   bool _isLoading = false;
+  bool _obscurePassword = true;
   String _selectedRole = 'pic';
 
-  /// Tukar User ID (cth: "MGR001") kepada format emel dalaman Supabase
-  /// sambil mengekalkan sokongan akaun lama yang sudah ada '@'.
-  String _toAuthEmail(String rawInput) {
-    final cleaned = rawInput.trim().toLowerCase().replaceAll(' ', '');
-    if (cleaned.contains('@')) return cleaned;
-    return '$cleaned@hamza.local';
+  String _formatInternalEmail(String rawInput) {
+    final clean = rawInput.trim().toLowerCase().replaceAll(' ', '');
+    if (clean.contains('@')) return clean;
+    return '$clean@hamza.local';
   }
 
   Future<void> _submit() async {
-    final userIdInput = _userIdController.text.trim();
+    final rawUserId = _userIdController.text.trim();
     final password = _passwordController.text.trim();
     final name = _nameController.text.trim();
 
-    if (userIdInput.isEmpty || password.isEmpty || (!_isLogin && name.isEmpty)) {
+    if (rawUserId.isEmpty || password.isEmpty || (!_isLogin && name.isEmpty)) {
       _showMessage('Please fill in all required fields.', isError: true);
       return;
     }
 
-    final authEmail = _toAuthEmail(userIdInput);
+    if (password.length < 6) {
+      _showMessage('Password must be at least 6 characters.', isError: true);
+      return;
+    }
+
+    final email = _formatInternalEmail(rawUserId);
     setState(() => _isLoading = true);
 
     try {
       if (_isLogin) {
         await _supabase.auth.signInWithPassword(
-          email: authEmail,
+          email: email,
           password: password,
         );
       } else {
-        await _supabase.auth.signUp(
-          email: authEmail,
+        final response = await _supabase.auth.signUp(
+          email: email,
           password: password,
           data: {
             'full_name': name,
             'role': _selectedRole,
-            'user_id': userIdInput,
+            'user_id': rawUserId.toLowerCase(),
           },
         );
+
+        final user = response.user;
+        if (user != null) {
+          await _supabase.from('profiles').upsert({
+            'id': user.id,
+            'email': email,
+            'full_name': name,
+            'role': _selectedRole,
+          });
+        }
+
         if (mounted) {
-          _showMessage('Account registered successfully!');
+          _showMessage('Staff account registered successfully!');
         }
       }
     } on AuthException catch (e) {
@@ -69,6 +84,7 @@ class _AuthScreenState extends State<AuthScreen> {
   }
 
   void _showMessage(String msg, {bool isError = false}) {
+    if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(msg),
@@ -111,11 +127,11 @@ class _AuthScreenState extends State<AuthScreen> {
                       color: Color(0xFF1E3A8A),
                     ),
                     const SizedBox(height: 12),
-                    Text(
-                      _isLogin ? 'Hamza' : 'Register Hamza Account',
+                    const Text(
+                      'Hamza',
                       textAlign: TextAlign.center,
-                      style: const TextStyle(
-                        fontSize: 24,
+                      style: TextStyle(
+                        fontSize: 26,
                         fontWeight: FontWeight.bold,
                         color: Color(0xFF1E3A8A),
                       ),
@@ -140,9 +156,10 @@ class _AuthScreenState extends State<AuthScreen> {
                     ],
                     TextField(
                       controller: _userIdController,
+                      keyboardType: TextInputType.text,
                       decoration: const InputDecoration(
                         labelText: 'User ID',
-                        hintText: 'e.g. MGR01, PIC01, ACC01',
+                        hintText: 'e.g. pic01, mgr01, or legacy email',
                         prefixIcon: Icon(Icons.badge_outlined),
                         border: OutlineInputBorder(),
                       ),
@@ -150,17 +167,31 @@ class _AuthScreenState extends State<AuthScreen> {
                     const SizedBox(height: 16),
                     TextField(
                       controller: _passwordController,
-                      obscureText: true,
-                      decoration: const InputDecoration(
+                      obscureText: _obscurePassword,
+                      onSubmitted: (_) => _isLoading ? null : _submit(),
+                      decoration: InputDecoration(
                         labelText: 'Password (min. 6 characters)',
-                        prefixIcon: Icon(Icons.lock_outline),
-                        border: OutlineInputBorder(),
+                        prefixIcon: const Icon(Icons.lock_outline),
+                        border: const OutlineInputBorder(),
+                        suffixIcon: IconButton(
+                          icon: Icon(
+                            _obscurePassword
+                                ? Icons.visibility_outlined
+                                : Icons.visibility_off_outlined,
+                          ),
+                          onPressed: () {
+                            setState(() {
+                              _obscurePassword = !_obscurePassword;
+                            });
+                          },
+                        ),
                       ),
                     ),
                     if (!_isLogin) ...[
                       const SizedBox(height: 16),
                       DropdownButtonFormField<String>(
-                        initialValue: _selectedRole,
+                        value: _selectedRole,
+                        isExpanded: true,
                         decoration: const InputDecoration(
                           labelText: 'Role',
                           prefixIcon: Icon(Icons.admin_panel_settings_outlined),
@@ -169,18 +200,15 @@ class _AuthScreenState extends State<AuthScreen> {
                         items: const [
                           DropdownMenuItem(
                             value: 'pic',
-                            child: Text(
-                                'PIC / Project Staff (Request PO & Upload Docs)'),
+                            child: Text('PIC / Project Staff'),
                           ),
                           DropdownMenuItem(
                             value: 'manager',
-                            child: Text(
-                                'Manager / Approver (Approve PO, PV & Monitor)'),
+                            child: Text('Manager / Approver'),
                           ),
                           DropdownMenuItem(
                             value: 'accountant',
-                            child: Text(
-                                'Accountant (3-Way Match, PV & Payment)'),
+                            child: Text('Accountant / Control'),
                           ),
                         ],
                         onChanged: (val) {
@@ -210,7 +238,7 @@ class _AuthScreenState extends State<AuthScreen> {
                                 ),
                               )
                             : Text(
-                                _isLogin ? 'Sign In' : 'Register Now',
+                                _isLogin ? 'Sign In' : 'Register Staff Account',
                                 style: const TextStyle(fontSize: 16),
                               ),
                       ),
@@ -220,7 +248,7 @@ class _AuthScreenState extends State<AuthScreen> {
                       onPressed: () => setState(() => _isLogin = !_isLogin),
                       child: Text(
                         _isLogin
-                            ? "Don't have an account? Register new staff"
+                            ? 'Need an account? Register new staff'
                             : 'Already have an account? Sign in here',
                       ),
                     ),

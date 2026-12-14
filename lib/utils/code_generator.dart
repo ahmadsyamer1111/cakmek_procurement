@@ -1,6 +1,13 @@
+import 'package:intl/intl.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 typedef RecordMap = Map<String, dynamic>;
+
+String formatRm(num? value) {
+  final num safeVal = value ?? 0;
+  final formatted = NumberFormat('#,##0.00', 'en_US').format(safeVal);
+  return 'RM $formatted';
+}
 
 class CodeGenerator {
   static final _supabase = Supabase.instance.client;
@@ -17,15 +24,13 @@ class CodeGenerator {
       if (res != null && res.toString().trim().isNotEmpty) {
         return res.toString().trim();
       }
-    } catch (_) {
-      // Fallback: kira jujukan terus dari jadual
-    }
+    } catch (_) {}
 
     try {
       final rows = await _supabase.from(table).select(column);
-      final regex = RegExp('^$prefix-$year-([0-9]{1,3})\$');
+      final regex = RegExp('^$prefix-$year-([0-9]{1,4})\$');
       int maxNum = 0;
-     for (final row in rows) {
+      for (final row in rows) {
         final val = (row[column] ?? '').toString().trim();
         final match = regex.firstMatch(val);
         if (match != null) {

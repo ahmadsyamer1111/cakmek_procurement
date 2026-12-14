@@ -1,9 +1,8 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'screens/auth_screen.dart';
 import 'screens/home_screen.dart';
-
-typedef RecordMap = Map<String, dynamic>;
+import 'utils/code_generator.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -23,22 +22,33 @@ class MyApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MaterialApp(
       debugShowCheckedModeBanner: false,
-      title: 'Construction Expense Tracker',
+      title: 'Hamza - Procurement & Expense Control System',
+      locale: const Locale('en', 'US'),
+      supportedLocales: const [Locale('en', 'US')],
       theme: ThemeData(
         colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF1E3A8A)),
         useMaterial3: true,
       ),
-      home: StreamBuilder<AuthState>(
-        stream: Supabase.instance.client.auth.onAuthStateChange,
-        builder: (context, snapshot) {
-          final session = snapshot.data?.session ??
-              Supabase.instance.client.auth.currentSession;
-          if (session != null) {
-            return ProfileGate(user: session.user);
-          }
-          return const AuthScreen();
-        },
-      ),
+      home: const _AuthGate(),
+    );
+  }
+}
+
+class _AuthGate extends StatelessWidget {
+  const _AuthGate();
+
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<AuthState>(
+      stream: Supabase.instance.client.auth.onAuthStateChange,
+      builder: (context, snapshot) {
+        final session = snapshot.data?.session ??
+            Supabase.instance.client.auth.currentSession;
+        if (session != null) {
+          return ProfileGate(user: session.user);
+        }
+        return const AuthScreen();
+      },
     );
   }
 }
@@ -127,13 +137,23 @@ class _ProfileGateState extends State<ProfileGate> {
                       style: const TextStyle(color: Colors.red),
                     ),
                     const SizedBox(height: 12),
-                    ElevatedButton(
-                      onPressed: () {
-                        setState(() {
-                          _profileFuture = _loadOrCreateProfile();
-                        });
-                      },
-                      child: const Text('Retry'),
+                    Wrap(
+                      spacing: 12,
+                      children: [
+                        ElevatedButton(
+                          onPressed: () {
+                            setState(() {
+                              _profileFuture = _loadOrCreateProfile();
+                            });
+                          },
+                          child: const Text('Retry'),
+                        ),
+                        OutlinedButton(
+                          onPressed: () =>
+                              Supabase.instance.client.auth.signOut(),
+                          child: const Text('Sign Out'),
+                        ),
+                      ],
                     ),
                   ],
                 ),
