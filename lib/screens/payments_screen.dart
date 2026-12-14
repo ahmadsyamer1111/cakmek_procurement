@@ -33,17 +33,17 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
   String get _userName =>
       (widget.currentUserProfile['full_name'] ?? 'Staff').toString();
 
-  final List<String> _filterOptions = const [
-    'All',
-    'Pending PO Approval',
-    'PO Approved',
-    'Pending Accountant Verification',
-    'Pending PV Approval',
-    'PV Approved',
-    'Needs Clarification',
-    'Paid & Completed',
-    'PO Rejected',
-  ];
+ final List<String> _filterOptions = [
+  'All',
+  'Pending PO Approval',
+  'PO Approved',
+  'Pending Accountant Verification',
+  'Needs Clarification',
+  'Pending PV Approval',
+  'PV Approved',
+  'Paid & Completed',
+  'PO Rejected',
+];
 
   @override
   void initState() {

@@ -1,4 +1,4 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 class AuthScreen extends StatefulWidget {
@@ -10,7 +10,7 @@ class AuthScreen extends StatefulWidget {
 
 class _AuthScreenState extends State<AuthScreen> {
   final _supabase = Supabase.instance.client;
-  final _emailController = TextEditingController();
+  final _userIdController = TextEditingController();
   final _passwordController = TextEditingController();
   final _nameController = TextEditingController();
 
@@ -18,31 +18,41 @@ class _AuthScreenState extends State<AuthScreen> {
   bool _isLoading = false;
   String _selectedRole = 'pic';
 
+  /// Tukar User ID (cth: "MGR001") kepada format emel dalaman Supabase
+  /// sambil mengekalkan sokongan akaun lama yang sudah ada '@'.
+  String _toAuthEmail(String rawInput) {
+    final cleaned = rawInput.trim().toLowerCase().replaceAll(' ', '');
+    if (cleaned.contains('@')) return cleaned;
+    return '$cleaned@hamza.local';
+  }
+
   Future<void> _submit() async {
-    final email = _emailController.text.trim();
+    final userIdInput = _userIdController.text.trim();
     final password = _passwordController.text.trim();
     final name = _nameController.text.trim();
 
-    if (email.isEmpty || password.isEmpty || (!_isLogin && name.isEmpty)) {
+    if (userIdInput.isEmpty || password.isEmpty || (!_isLogin && name.isEmpty)) {
       _showMessage('Please fill in all required fields.', isError: true);
       return;
     }
 
+    final authEmail = _toAuthEmail(userIdInput);
     setState(() => _isLoading = true);
 
     try {
       if (_isLogin) {
         await _supabase.auth.signInWithPassword(
-          email: email,
+          email: authEmail,
           password: password,
         );
       } else {
         await _supabase.auth.signUp(
-          email: email,
+          email: authEmail,
           password: password,
           data: {
             'full_name': name,
             'role': _selectedRole,
+            'user_id': userIdInput,
           },
         );
         if (mounted) {
@@ -69,7 +79,7 @@ class _AuthScreenState extends State<AuthScreen> {
 
   @override
   void dispose() {
-    _emailController.dispose();
+    _userIdController.dispose();
     _passwordController.dispose();
     _nameController.dispose();
     super.dispose();
@@ -102,11 +112,12 @@ class _AuthScreenState extends State<AuthScreen> {
                     ),
                     const SizedBox(height: 12),
                     Text(
-                      _isLogin ? 'System Login' : 'Register Staff Account',
+                      _isLogin ? 'Hamza' : 'Register Hamza Account',
                       textAlign: TextAlign.center,
                       style: const TextStyle(
-                        fontSize: 22,
+                        fontSize: 24,
                         fontWeight: FontWeight.bold,
+                        color: Color(0xFF1E3A8A),
                       ),
                     ),
                     const SizedBox(height: 4),
@@ -128,11 +139,11 @@ class _AuthScreenState extends State<AuthScreen> {
                       const SizedBox(height: 16),
                     ],
                     TextField(
-                      controller: _emailController,
-                      keyboardType: TextInputType.emailAddress,
+                      controller: _userIdController,
                       decoration: const InputDecoration(
-                        labelText: 'Company Email',
-                        prefixIcon: Icon(Icons.email_outlined),
+                        labelText: 'User ID',
+                        hintText: 'e.g. MGR01, PIC01, ACC01',
+                        prefixIcon: Icon(Icons.badge_outlined),
                         border: OutlineInputBorder(),
                       ),
                     ),
@@ -152,7 +163,7 @@ class _AuthScreenState extends State<AuthScreen> {
                         initialValue: _selectedRole,
                         decoration: const InputDecoration(
                           labelText: 'Role',
-                          prefixIcon: Icon(Icons.badge_outlined),
+                          prefixIcon: Icon(Icons.admin_panel_settings_outlined),
                           border: OutlineInputBorder(),
                         ),
                         items: const [
@@ -199,7 +210,7 @@ class _AuthScreenState extends State<AuthScreen> {
                                 ),
                               )
                             : Text(
-                                _isLogin ? 'Login' : 'Register Now',
+                                _isLogin ? 'Sign In' : 'Register Now',
                                 style: const TextStyle(fontSize: 16),
                               ),
                       ),
@@ -210,7 +221,7 @@ class _AuthScreenState extends State<AuthScreen> {
                       child: Text(
                         _isLogin
                             ? "Don't have an account? Register new staff"
-                            : 'Already have an account? Login here',
+                            : 'Already have an account? Sign in here',
                       ),
                     ),
                   ],
