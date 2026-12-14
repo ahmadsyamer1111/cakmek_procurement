@@ -1,4 +1,3 @@
-import 'dart:typed_data';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -50,6 +49,7 @@ class _PaymentDetailDialogState extends State<PaymentDetailDialog> {
     'Purchase Order (PO)',
     'Delivery Order (DO)',
     'Invoice',
+    'Payment Voucher (PV)',
     'Official Receipt',
     'Proof of Payment',
   ];
@@ -83,6 +83,8 @@ class _PaymentDetailDialogState extends State<PaymentDetailDialog> {
     final status = (_payment['status'] ?? 'Pending PO Approval').toString();
     if (status == 'PO Approved' || status == 'Needs Clarification') {
       _selectedDocType = 'Delivery Order (DO)';
+    } else if (status == 'Pending Accountant Verification') {
+      _selectedDocType = 'Payment Voucher (PV)';
     } else if (status == 'PV Approved') {
       _selectedDocType = 'Proof of Payment';
     }
@@ -179,7 +181,12 @@ class _PaymentDetailDialogState extends State<PaymentDetailDialog> {
     );
   }
 
-  Future<void> _pickAndUploadDocument() async {
+  Future<void> _pickAndUploadDocument({String? overrideDocType}) async {
+    final targetDocType = overrideDocType ?? _selectedDocType;
+    if (overrideDocType != null) {
+      setState(() => _selectedDocType = overrideDocType);
+    }
+
     const typeGroup = XTypeGroup(
       label: 'Documents & Images',
       extensions: ['pdf', 'png', 'jpg', 'jpeg'],
@@ -191,7 +198,7 @@ class _PaymentDetailDialogState extends State<PaymentDetailDialog> {
     final String originalName = file.name;
     final String safeName = CodeGenerator.sanitizeFileName(originalName);
     final String safePrefix =
-        _selectedDocType.replaceAll(RegExp(r'[^a-zA-Z0-9]'), '_');
+        targetDocType.replaceAll(RegExp(r'[^a-zA-Z0-9]'), '_');
 
     setState(() {
       _isUploading = true;
@@ -213,7 +220,7 @@ class _PaymentDetailDialogState extends State<PaymentDetailDialog> {
 
       await _supabase.from('payment_documents').insert({
         'payment_id': _payment['id'],
-        'doc_type': _selectedDocType,
+        'doc_type': targetDocType,
         'file_name': originalName,
         'file_url': publicUrl,
         'uploaded_by': _userId,
@@ -221,10 +228,10 @@ class _PaymentDetailDialogState extends State<PaymentDetailDialog> {
 
       await _logAudit(
         'DOC_UPLOADED',
-        'Uploaded $_selectedDocType ($originalName)',
+        'Uploaded $targetDocType ($originalName)',
       );
 
-      _showSnack('$_selectedDocType uploaded successfully!');
+      _showSnack('$targetDocType uploaded successfully!');
       await _fetchDetailsAndLogs();
       widget.onUpdated();
     } catch (e) {
@@ -253,7 +260,7 @@ class _PaymentDetailDialogState extends State<PaymentDetailDialog> {
                   child: Image.network(
                     url,
                     fit: BoxFit.contain,
-                    errorBuilder: (_, __, ___) => const Text(
+                    errorBuilder: (_, _, _) => const Text(
                       'Could not load image preview. Copy the URL below to open in a browser tab.',
                     ),
                   ),
@@ -441,6 +448,17 @@ class _PaymentDetailDialogState extends State<PaymentDetailDialog> {
   }
 
   Future<void> _accountantIssuePvForManagerApproval() async {
+    final uploadedTypes =
+        _documents.map((d) => (d['doc_type'] ?? '').toString()).toSet();
+
+    if (!uploadedTypes.contains('Payment Voucher (PV)')) {
+      _showSnack(
+        'Control Block: Please upload the "Payment Voucher (PV)" document before sending to Manager.',
+        isError: true,
+      );
+      return;
+    }
+
     if (!_matchPo || !_matchDo || !_matchInvoice) {
       _showSnack(
         'Control Block: All 3-Way Matching checkboxes (PO, DO, Invoice) must be ticked first.',
@@ -471,7 +489,7 @@ class _PaymentDetailDialogState extends State<PaymentDetailDialog> {
 
       await _logAudit(
         'PV_SUBMITTED_FOR_APPROVAL',
-        'Accountant ($_userName) verified 3-Way Match, generated $pvNumber, and routed to Manager for PV Approval.',
+        'Accountant ($_userName) verified 3-Way Match, uploaded PV, generated $pvNumber, and routed to Manager for PV Approval.',
       );
 
       _controlRemarksCtrl.clear();
@@ -571,11 +589,14 @@ class _PaymentDetailDialogState extends State<PaymentDetailDialog> {
       _dialogError = null;
     });
     try {
+      final remarks = _controlRemarksCtrl.text.trim();
+
       await _supabase.from('payments').update({
         'status': 'Paid & Completed',
         'actual_payment_date': DateFormat('yyyy-MM-dd').format(DateTime.now()),
         'paid_amount': _currentAmount,
         'paid_by_id': _userId,
+        if (remarks.isNotEmpty) 'remarks': remarks,
       }).eq('id', _payment['id']);
 
       await _logAudit(
@@ -583,6 +604,7 @@ class _PaymentDetailDialogState extends State<PaymentDetailDialog> {
         'Accountant ($_userName) completed disbursement (${formatRm(_currentAmount)}) and locked record.',
       );
 
+      _controlRemarksCtrl.clear();
       _showSnack('Payment completed and locked!');
       await _fetchDetailsAndLogs();
       widget.onUpdated();
@@ -601,6 +623,14 @@ class _PaymentDetailDialogState extends State<PaymentDetailDialog> {
     final projLabel = proj != null
         ? '${proj['project_code']} - ${proj['project_name']}'
         : (_payment['project_ref'] ?? '-').toString();
+
+    final hasPvDoc = _documents.any(
+      (d) => (d['doc_type'] ?? '').toString() == 'Payment Voucher (PV)',
+    );
+    final hasReceiptDoc = _documents.any((d) {
+      final t = (d['doc_type'] ?? '').toString();
+      return t == 'Proof of Payment' || t == 'Official Receipt';
+    });
 
     return AlertDialog(
       title: Row(
@@ -720,7 +750,8 @@ class _PaymentDetailDialogState extends State<PaymentDetailDialog> {
                     ),
                     const SizedBox(width: 10),
                     ElevatedButton.icon(
-                      onPressed: _isUploading ? null : _pickAndUploadDocument,
+                      onPressed:
+                          _isUploading ? null : () => _pickAndUploadDocument(),
                       icon: _isUploading
                           ? const SizedBox(
                               width: 16,
@@ -855,6 +886,40 @@ class _PaymentDetailDialogState extends State<PaymentDetailDialog> {
                 ),
               ] else if (status == 'Pending Accountant Verification' &&
                   _isAccountant) ...[
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text(
+                      '3-Way Matching & PV Attachment',
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 13,
+                        color: Colors.teal,
+                      ),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: hasPvDoc
+                            ? Colors.green.shade100
+                            : Colors.orange.shade100,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        hasPvDoc ? 'PV Attached' : 'PV Required *',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.bold,
+                          color: hasPvDoc
+                              ? Colors.green.shade900
+                              : Colors.orange.shade900,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
                 CheckboxListTile(
                   dense: true,
                   contentPadding: EdgeInsets.zero,
@@ -877,6 +942,35 @@ class _PaymentDetailDialogState extends State<PaymentDetailDialog> {
                   title: const Text('3. Supplier Invoice Amount Matched'),
                 ),
                 const SizedBox(height: 8),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    onPressed: (_isUploading || _isProcessing)
+                        ? null
+                        : () => _pickAndUploadDocument(
+                              overrideDocType: 'Payment Voucher (PV)',
+                            ),
+                    icon: Icon(
+                      hasPvDoc ? Icons.check_circle : Icons.upload_file,
+                      color: hasPvDoc
+                          ? Colors.green.shade700
+                          : Colors.teal.shade800,
+                    ),
+                    label: Text(
+                      hasPvDoc
+                          ? 'Payment Voucher (PV) Uploaded (Click to Add/Replace)'
+                          : 'Upload Payment Voucher (PV) (PDF / Image) *',
+                    ),
+                    style: OutlinedButton.styleFrom(
+                      side: BorderSide(
+                        color: hasPvDoc
+                            ? Colors.green.shade600
+                            : Colors.teal.shade600,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 10),
                 TextField(
                   controller: _controlRemarksCtrl,
                   decoration: const InputDecoration(
@@ -895,7 +989,7 @@ class _PaymentDetailDialogState extends State<PaymentDetailDialog> {
                         backgroundColor: Colors.teal.shade700,
                         foregroundColor: Colors.white,
                       ),
-                      onPressed: _isProcessing
+                      onPressed: (_isProcessing || !hasPvDoc)
                           ? null
                           : _accountantIssuePvForManagerApproval,
                       icon: const Icon(Icons.verified),
@@ -907,12 +1001,17 @@ class _PaymentDetailDialogState extends State<PaymentDetailDialog> {
                       ),
                       onPressed:
                           _isProcessing ? null : _accountantFlagClarification,
-                      icon: const Icon(Icons.flag_outlined),
-                      label: const Text('Flag Needs Clarification'),
+                      icon: const Icon(Icons.warning_amber_rounded),
+                      label: const Text('Needs Clarification'),
                     ),
                   ],
                 ),
               ] else if (status == 'Pending PV Approval' && _isManager) ...[
+                Text(
+                  'Accountant has verified 3-Way Match and attached Payment Voucher (${_payment['pv_number'] ?? '-'}). Approve PV before payment release.',
+                  style: const TextStyle(fontSize: 12, color: Colors.blueGrey),
+                ),
+                const SizedBox(height: 8),
                 TextField(
                   controller: _controlRemarksCtrl,
                   decoration: const InputDecoration(
@@ -927,11 +1026,11 @@ class _PaymentDetailDialogState extends State<PaymentDetailDialog> {
                   children: [
                     ElevatedButton.icon(
                       style: ElevatedButton.styleFrom(
-                        backgroundColor: Colors.green.shade700,
+                        backgroundColor: Colors.purple.shade700,
                         foregroundColor: Colors.white,
                       ),
                       onPressed: _isProcessing ? null : _managerApprovePv,
-                      icon: const Icon(Icons.thumb_up_alt_outlined),
+                      icon: const Icon(Icons.approval),
                       label: const Text('Approve PV'),
                     ),
                     OutlinedButton.icon(
@@ -946,8 +1045,38 @@ class _PaymentDetailDialogState extends State<PaymentDetailDialog> {
                 ),
               ] else if (status == 'PV Approved' && _isAccountant) ...[
                 const Text(
-                  'Upload Proof of Payment / Official Receipt above, then lock this record as Paid & Completed.',
+                  'PV has been approved by Manager. Upload "Proof of Payment" or "Official Receipt" to complete and lock this record.',
                   style: TextStyle(fontSize: 12, color: Colors.blueGrey),
+                ),
+                const SizedBox(height: 8),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    onPressed: (_isUploading || _isProcessing)
+                        ? null
+                        : () => _pickAndUploadDocument(
+                              overrideDocType: 'Proof of Payment',
+                            ),
+                    icon: Icon(
+                      hasReceiptDoc ? Icons.check_circle : Icons.upload_file,
+                      color: hasReceiptDoc
+                          ? Colors.green.shade700
+                          : const Color(0xFF1E3A8A),
+                    ),
+                    label: Text(
+                      hasReceiptDoc
+                          ? 'Proof of Payment / Receipt Attached'
+                          : 'Upload Proof of Payment (PDF / Image) *',
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _controlRemarksCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Payment / Bank Reference Notes (Optional)',
+                    border: OutlineInputBorder(),
+                  ),
                 ),
                 const SizedBox(height: 10),
                 ElevatedButton.icon(
@@ -955,38 +1084,27 @@ class _PaymentDetailDialogState extends State<PaymentDetailDialog> {
                     backgroundColor: Colors.green.shade700,
                     foregroundColor: Colors.white,
                   ),
-                  onPressed: _isProcessing ? null : _accountantCompletePayment,
-                  icon: const Icon(Icons.lock_outline),
-                  label: const Text('Complete Payment & Lock Record'),
-                ),
-              ] else if (isLocked) ...[
-                Container(
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: Colors.green.shade50,
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(Icons.lock, color: Colors.green.shade800, size: 18),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          'Record finalized ($status). No further modifications allowed.',
-                          style: TextStyle(
-                            color: Colors.green.shade900,
-                            fontWeight: FontWeight.w600,
-                            fontSize: 12,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
+                  onPressed: (_isProcessing || !hasReceiptDoc)
+                      ? null
+                      : _accountantCompletePayment,
+                  icon: const Icon(Icons.paid),
+                  label: const Text('Complete Payment & Lock'),
                 ),
               ] else ...[
-                Text(
-                  'Waiting for the next authorized role to process this stage ($status).',
-                  style: const TextStyle(color: Colors.grey, fontSize: 12),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: Colors.grey.shade100,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    isLocked
+                        ? 'This record is locked ($status). No further modifications allowed.'
+                        : 'Current stage: $status. Waiting for the assigned role to complete the next action.',
+                    style:
+                        const TextStyle(fontSize: 12, color: Colors.black87),
+                  ),
                 ),
               ],
 
@@ -999,7 +1117,12 @@ class _PaymentDetailDialogState extends State<PaymentDetailDialog> {
               ),
               const SizedBox(height: 8),
               if (_isLoadingLogs)
-                const Center(child: CircularProgressIndicator())
+                const Center(
+                  child: Padding(
+                    padding: EdgeInsets.all(12),
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                )
               else if (_auditLogs.isEmpty)
                 const Text(
                   'No audit logs recorded yet.',
@@ -1009,16 +1132,17 @@ class _PaymentDetailDialogState extends State<PaymentDetailDialog> {
                 ..._auditLogs.map((log) {
                   final rawTime = (log['created_at'] ?? '').toString();
                   final parsed = DateTime.tryParse(rawTime)?.toLocal();
-                  final timeStr = parsed != null
-                      ? DateFormat('dd MMM yyyy, HH:mm').format(parsed)
+                  final formattedTime = parsed != null
+                      ? DateFormat('dd MMM yyyy, hh:mm a').format(parsed)
                       : rawTime;
+
                   return Padding(
-                    padding: const EdgeInsets.only(bottom: 6),
+                    padding: const EdgeInsets.only(bottom: 8),
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         const Icon(Icons.history,
-                            size: 15, color: Colors.blueGrey),
+                            size: 16, color: Color(0xFF1E3A8A)),
                         const SizedBox(width: 8),
                         Expanded(
                           child: Column(
@@ -1026,10 +1150,10 @@ class _PaymentDetailDialogState extends State<PaymentDetailDialog> {
                             children: [
                               Text(
                                 (log['description'] ?? '').toString(),
-                                style: const TextStyle(fontSize: 12.5),
+                                style: const TextStyle(fontSize: 12),
                               ),
                               Text(
-                                '${log['performed_by_name'] ?? 'System'} • $timeStr',
+                                '$formattedTime  •  ${log['performed_by_name'] ?? 'System'}',
                                 style: TextStyle(
                                   fontSize: 11,
                                   color: Colors.grey.shade600,
@@ -1046,6 +1170,12 @@ class _PaymentDetailDialogState extends State<PaymentDetailDialog> {
           ),
         ),
       ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Close'),
+        ),
+      ],
     );
   }
 }

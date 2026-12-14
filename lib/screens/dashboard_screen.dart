@@ -1,4 +1,4 @@
-import 'dart:math' as math;
+﻿import 'dart:math' as math;
 import 'dart:typed_data';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
@@ -122,24 +122,26 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
-  void _showQuickRequestPoDialog() {
-    final activeProjects = _projects
+Future<void> _showQuickRequestPoDialog() async {
+    final selectableProjects = _projects
         .where((p) => (p['status'] ?? 'Active').toString() == 'Active')
         .toList();
 
-    if (activeProjects.isEmpty) {
+    if (selectableProjects.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text(
-            'No active projects available. Ask Manager/Accountant to assign an active project first.',
-          ),
-          backgroundColor: Colors.orange,
+              'No active projects assigned to you yet. Ask Manager or Accountant to assign a project first.'),
+          backgroundColor: Colors.red,
         ),
       );
       return;
     }
 
-    String selectedProjId = activeProjects.first['id'].toString();
+    final nextReq = await CodeGenerator.nextReqNumber();
+    if (!mounted) return;
+
+    String selectedProjId = selectableProjects.first['id'].toString();
     final supplierCtrl = TextEditingController();
     final quoteNoCtrl = TextEditingController();
     final amountCtrl = TextEditingController();
@@ -147,32 +149,109 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
     XFile? selectedQuotationFile;
     XFile? selectedPrFile;
+    XFile? selectedPoFile;
     bool isSubmitting = false;
+    String? dialogError;
 
     showDialog(
       context: context,
       barrierDismissible: false,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) {
-          final hasQuotation = selectedQuotationFile != null;
+          final attachedCount = [
+            selectedQuotationFile,
+            selectedPrFile,
+            selectedPoFile,
+          ].where((f) => f != null).length;
+
+          final allThreeDocsAttached = attachedCount == 3;
+
+          Widget buildDocUploadTile({
+            required String label,
+            required XFile? file,
+            required ValueChanged<XFile> onPicked,
+          }) {
+            final isAttached = file != null;
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: OutlinedButton.icon(
+                onPressed: isSubmitting
+                    ? null
+                    : () async {
+                        const typeGroup = XTypeGroup(
+                          label: 'Documents & Images',
+                          extensions: ['pdf', 'png', 'jpg', 'jpeg'],
+                        );
+                        final picked =
+                            await openFile(acceptedTypeGroups: [typeGroup]);
+                        if (picked != null) {
+                          setDialogState(() {
+                            onPicked(picked);
+                            dialogError = null;
+                          });
+                        }
+                      },
+                icon: Icon(
+                  isAttached ? Icons.check_circle : Icons.upload_file,
+                  color: isAttached
+                      ? Colors.green.shade700
+                      : const Color(0xFF1E3A8A),
+                ),
+                label: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    isAttached
+                        ? '$label: ${file.name}'
+                        : 'Upload $label (PDF / Image) *',
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size(double.infinity, 44),
+                  alignment: Alignment.centerLeft,
+                  side: BorderSide(
+                    color: isAttached
+                        ? Colors.green.shade600
+                        : Colors.grey.shade400,
+                  ),
+                ),
+              ),
+            );
+          }
 
           return AlertDialog(
-            title: const Text('Quick PO Request'),
+            title: Text('Quick PO Request ($nextReq)'),
             content: SizedBox(
-              width: 460,
+              width: 480,
               child: SingleChildScrollView(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    if (dialogError != null)
+                      Container(
+                        width: double.infinity,
+                        margin: const EdgeInsets.only(bottom: 10),
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: Colors.red.shade50,
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: Colors.red.shade300),
+                        ),
+                        child: Text(
+                          dialogError!,
+                          style: TextStyle(
+                              color: Colors.red.shade900, fontSize: 12),
+                        ),
+                      ),
                     DropdownButtonFormField<String>(
-                      value: selectedProjId,
+                      initialValue: selectedProjId,
                       isExpanded: true,
                       decoration: const InputDecoration(
-                        labelText: 'Select Active Project *',
+                        labelText: 'Select Project *',
                         border: OutlineInputBorder(),
                       ),
-                      items: activeProjects.map((p) {
+                      items: selectableProjects.map((p) {
                         return DropdownMenuItem<String>(
                           value: p['id'].toString(),
                           child: Text(
@@ -182,10 +261,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         );
                       }).toList(),
                       onChanged: (v) {
-                        if (v != null) setDialogState(() => selectedProjId = v);
+                        if (v != null) {
+                          setDialogState(() => selectedProjId = v);
+                        }
                       },
                     ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 10),
                     TextField(
                       controller: supplierCtrl,
                       decoration: const InputDecoration(
@@ -193,15 +274,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         border: OutlineInputBorder(),
                       ),
                     ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 10),
                     TextField(
                       controller: quoteNoCtrl,
                       decoration: const InputDecoration(
-                        labelText: 'Quotation / Reference No.',
+                        labelText: 'Quotation / Ref No. *',
                         border: OutlineInputBorder(),
                       ),
                     ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 10),
                     TextField(
                       controller: amountCtrl,
                       keyboardType:
@@ -211,9 +292,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         border: OutlineInputBorder(),
                       ),
                     ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 10),
                     OutlinedButton.icon(
-                      icon: const Icon(Icons.calendar_today, size: 16),
+                      icon: const Icon(Icons.event_available, size: 16),
                       label: Text(
                         'Payment Due Date: ${DateFormat('dd MMM yyyy').format(dueDate)}',
                       ),
@@ -235,115 +316,52 @@ class _DashboardScreenState extends State<DashboardScreen> {
                               }
                             },
                     ),
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 14),
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         const Text(
-                          'Mandatory Quotation Attachment *',
+                          'Mandatory Documents (3 Required) *',
                           style: TextStyle(
-                            fontWeight: FontWeight.bold,
-                            fontSize: 13,
-                          ),
+                              fontWeight: FontWeight.bold, fontSize: 13),
                         ),
                         Container(
                           padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 2,
-                          ),
+                              horizontal: 8, vertical: 2),
                           decoration: BoxDecoration(
-                            color: hasQuotation
+                            color: allThreeDocsAttached
                                 ? Colors.green.shade100
-                                : Colors.red.shade100,
+                                : Colors.orange.shade100,
                             borderRadius: BorderRadius.circular(10),
                           ),
                           child: Text(
-                            hasQuotation ? 'Attached' : 'Required',
+                            '$attachedCount / 3 Attached',
                             style: TextStyle(
                               fontSize: 11,
                               fontWeight: FontWeight.bold,
-                              color: hasQuotation
+                              color: allThreeDocsAttached
                                   ? Colors.green.shade900
-                                  : Colors.red.shade900,
+                                  : Colors.orange.shade900,
                             ),
                           ),
                         ),
                       ],
                     ),
                     const SizedBox(height: 8),
-                    OutlinedButton.icon(
-                      onPressed: isSubmitting
-                          ? null
-                          : () async {
-                              const typeGroup = XTypeGroup(
-                                label: 'Documents & Images',
-                                extensions: ['pdf', 'png', 'jpg', 'jpeg'],
-                              );
-                              final picked = await openFile(
-                                acceptedTypeGroups: [typeGroup],
-                              );
-                              if (picked != null) {
-                                setDialogState(
-                                  () => selectedQuotationFile = picked,
-                                );
-                              }
-                            },
-                      icon: Icon(
-                        hasQuotation ? Icons.check_circle : Icons.upload_file,
-                        color: hasQuotation
-                            ? Colors.green.shade700
-                            : const Color(0xFF1E3A8A),
-                      ),
-                      label: Text(
-                        hasQuotation
-                            ? 'Quotation: ${selectedQuotationFile!.name}'
-                            : 'Upload Quotation (PDF / Image) *',
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      style: OutlinedButton.styleFrom(
-                        minimumSize: const Size(double.infinity, 44),
-                        alignment: Alignment.centerLeft,
-                        side: BorderSide(
-                          color: hasQuotation
-                              ? Colors.green.shade600
-                              : Colors.red.shade300,
-                        ),
-                      ),
+                    buildDocUploadTile(
+                      label: '1. Quotation',
+                      file: selectedQuotationFile,
+                      onPicked: (f) => selectedQuotationFile = f,
                     ),
-                    const SizedBox(height: 8),
-                    OutlinedButton.icon(
-                      onPressed: isSubmitting
-                          ? null
-                          : () async {
-                              const typeGroup = XTypeGroup(
-                                label: 'Documents & Images',
-                                extensions: ['pdf', 'png', 'jpg', 'jpeg'],
-                              );
-                              final picked = await openFile(
-                                acceptedTypeGroups: [typeGroup],
-                              );
-                              if (picked != null) {
-                                setDialogState(() => selectedPrFile = picked);
-                              }
-                            },
-                      icon: Icon(
-                        selectedPrFile != null
-                            ? Icons.check_circle
-                            : Icons.attach_file,
-                        color: selectedPrFile != null
-                            ? Colors.green.shade700
-                            : Colors.grey.shade700,
-                      ),
-                      label: Text(
-                        selectedPrFile != null
-                            ? 'PR: ${selectedPrFile!.name}'
-                            : 'Upload Purchase Requisition (Optional)',
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      style: OutlinedButton.styleFrom(
-                        minimumSize: const Size(double.infinity, 42),
-                        alignment: Alignment.centerLeft,
-                      ),
+                    buildDocUploadTile(
+                      label: '2. Purchase Requisition (PR)',
+                      file: selectedPrFile,
+                      onPicked: (f) => selectedPrFile = f,
+                    ),
+                    buildDocUploadTile(
+                      label: '3. Purchase Order (PO)',
+                      file: selectedPoFile,
+                      onPicked: (f) => selectedPoFile = f,
                     ),
                   ],
                 ),
@@ -359,29 +377,26 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   backgroundColor: const Color(0xFF1E3A8A),
                   foregroundColor: Colors.white,
                 ),
-                onPressed: (isSubmitting || !hasQuotation)
+                onPressed: (isSubmitting || !allThreeDocsAttached)
                     ? null
                     : () async {
                         final supplier = supplierCtrl.text.trim();
                         final amount = double.tryParse(amountCtrl.text.trim());
                         if (supplier.isEmpty || amount == null || amount <= 0) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text(
-                                'Please enter Supplier Name and valid Amount (> 0).',
-                              ),
-                              backgroundColor: Colors.red,
-                            ),
-                          );
+                          setDialogState(() => dialogError =
+                              'Please enter Supplier Name and valid Amount (> 0).');
                           return;
                         }
 
-                        setDialogState(() => isSubmitting = true);
+                        setDialogState(() {
+                          isSubmitting = true;
+                          dialogError = null;
+                        });
                         try {
-                          final selectedProj = activeProjects.firstWhere(
+                          final freshRef = await CodeGenerator.nextReqNumber();
+                          final selectedProj = selectableProjects.firstWhere(
                             (p) => p['id'].toString() == selectedProjId,
                           );
-                          final reqNo = await CodeGenerator.nextReqNumber();
 
                           final inserted = await _supabase
                               .from('payments')
@@ -393,17 +408,19 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                 'supplier_name': supplier,
                                 'invoice_number':
                                     quoteNoCtrl.text.trim().isEmpty
-                                        ? reqNo
+                                        ? freshRef
                                         : quoteNoCtrl.text.trim(),
                                 'invoice_date': DateFormat('yyyy-MM-dd')
                                     .format(DateTime.now()),
-                                'payment_ref': reqNo,
+                                'payment_ref': freshRef,
                                 'invoice_amount': amount,
                                 'due_date':
                                     DateFormat('yyyy-MM-dd').format(dueDate),
                                 'status': 'Pending PO Approval',
                                 'required_docs': [
                                   'Quotation',
+                                  'Purchase Requisition (PR)',
+                                  'Purchase Order (PO)',
                                   'Delivery Order (DO)',
                                   'Invoice',
                                   'Proof of Payment',
@@ -413,23 +430,27 @@ class _DashboardScreenState extends State<DashboardScreen> {
                               .select()
                               .single();
 
-                         final uploads = [
+                         final mandatoryUploads = [
                             {
                               'doc_type': 'Quotation',
                               'file': selectedQuotationFile!,
                             },
-                            if (selectedPrFile != null)
-                              {
-                                'doc_type': 'Purchase Requisition (PR)',
-                                'file': selectedPrFile!,
-                              },
+                            {
+                              'doc_type': 'Purchase Requisition (PR)',
+                              'file': selectedPrFile!,
+                            },
+                            {
+                              'doc_type': 'Purchase Order (PO)',
+                              'file': selectedPoFile!,
+                            },
                           ];
 
-                          for (final item in uploads) {
+                          for (final item in mandatoryUploads) {
                             final XFile docFile = item['file'] as XFile;
                             final String docType = item['doc_type'] as String;
-                            final Uint8List bytes = await docFile.readAsBytes();
-                            final safeName =
+                            final Uint8List fileBytes =
+                                await docFile.readAsBytes();
+                            final String safeName =
                                 CodeGenerator.sanitizeFileName(docFile.name);
                             final safePrefix = docType
                                 .replaceAll(RegExp(r'[^a-zA-Z0-9]'), '_');
@@ -440,7 +461,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                 .from('payment-docs')
                                 .uploadBinary(
                                   storagePath,
-                                  bytes,
+                                  fileBytes,
                                   fileOptions: const FileOptions(upsert: true),
                                 );
 
@@ -461,7 +482,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                             'payment_id': inserted['id'],
                             'action_type': 'PO_REQUESTED',
                             'description':
-                                'PIC ($_userName) submitted PO request $reqNo with Quotation — $supplier (${formatRm(amount)})',
+                                'PIC ($_userName) submitted quick PO request $freshRef with 3 mandatory docs (Quotation, PR, PO) — $supplier (${formatRm(amount)})',
                             'performed_by': _userId,
                             'performed_by_name': _userName,
                           });
@@ -471,23 +492,17 @@ class _DashboardScreenState extends State<DashboardScreen> {
                             ScaffoldMessenger.of(context).showSnackBar(
                               SnackBar(
                                 content: Text(
-                                  'PO Request $reqNo submitted to Manager for approval!',
-                                ),
-                                backgroundColor: Colors.green.shade700,
+                                    'Request $freshRef & all 3 documents (Quotation, PR, PO) submitted to Manager!'),
+                                backgroundColor: Colors.green,
                               ),
                             );
                           }
                           _loadDashboardData();
                         } catch (e) {
-                          setDialogState(() => isSubmitting = false);
-                          if (mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text('Failed to submit request: $e'),
-                                backgroundColor: Colors.red.shade700,
-                              ),
-                            );
-                          }
+                          setDialogState(() {
+                            isSubmitting = false;
+                            dialogError = 'Failed to submit request: $e';
+                          });
                         }
                       },
                 child: isSubmitting
@@ -495,9 +510,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         width: 18,
                         height: 18,
                         child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: Colors.white,
-                        ),
+                            strokeWidth: 2, color: Colors.white),
                       )
                     : const Text('Submit to Manager'),
               ),
